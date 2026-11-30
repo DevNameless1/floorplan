@@ -1,11 +1,11 @@
-# Floorplan 0.11.1: SHA-256 of every file the plugin runs from.
+# Floorplan 0.11.2: SHA-256 of every file the plugin runs from.
 # Check an installed copy: clone this release, then run node tools/checksums.mjs --check <installed folder>.
 43adc6c187150c4b0a4841f0e7448381401be93ee65e2d212be4e7eeb67bb3e4  .agents/plugins/marketplace.json
 fdce61be9c420fd16b8cbbff629baa37e8d1096094b3e90bc5ecc0fe1ffc3a78  .claude-plugin/icon.png
 98cd297588a52fc7715d29ad10636f3224ee7a99bfbb94230315493dabc7147c  .claude-plugin/marketplace.json
-aaea04344dc12242eec8904243e123af15b25ea6c8d5b083082497aadfed1735  .claude-plugin/plugin.json
+2ad171ed5b56a0e4e29b0a00e44f9f4b8f2445be9951bf9a86a283b384188842  .claude-plugin/plugin.json
 7bdb74d57875b25ca9dcd367f79f92b9089f5f4b873bffec898cc6c3f0a84a68  .codex-plugin/icon.png
-2e5f2e4b432c30e165b528135153bc4e68b395646be77ae2263f4e6c9980cea8  .codex-plugin/plugin.json
+3641ce5493f7b4a827e790c336957dbb47e2aaad735816a6f16a8484f5dcbed9  .codex-plugin/plugin.json
 e1cdfc2a2f1ae41796c8eae54eed099f95d09d25f2ec521742d3ab7a8aba1337  package.json
 da561276c77a5fd00add80de0293a68b51105f57b56d617ccf0ee54dd6996571  skills/floorplan/SKILL.md
 4dde86cace299094c246604badb73b605a10f47e01a72cc6746680788a7e20f9  skills/floorplan/agents/openai.yaml

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.2 (2026-11-30)
+
+- **Every Jira issue a JQL names is on the map**, paged through Jira, with a search and a status filter in the Jira panel; Update floorplan asks Jira again with the same query.
+- **Two checks per issue:** Check against Confluence (the issue against its spec) and Confluence vs code (the spec against the code). The agent quotes Confluence word for word and ends with a summary.
+- **More menu:** theme, Health, Recent work, the account and Start here live there.
+
 ## 0.11.1 (2026-11-30)
 
 - **Update floorplan updates Floorplan too:** when the map runs from an installed Claude Code plugin, Update first gets the newest version from its marketplace, redraws the map with it, and restarts the map's server if the server changed.
