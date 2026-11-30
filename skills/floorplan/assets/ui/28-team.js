@@ -61,7 +61,7 @@
   function bind(el) {
     el.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => load(b.dataset.period)));
     el.querySelector('[data-refresh]')?.addEventListener('click', () => load(period, true));
-    el.querySelector('[data-explain]')?.addEventListener('click', () => SC.askAs(`What did the team do in the last ${LAST[period]}?`, 'team', { period, lang: (navigator.language || 'en').slice(0, 2) }));
+    el.querySelector('[data-explain]')?.addEventListener('click', () => SC.askAs(`What did the team do in the last ${LAST[period]}?`, 'team', { period, lang: pickLang() }));
     el.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => { open.add(b.dataset.more); show(); }));
     el.querySelectorAll('[data-cards]').forEach((b) => b.addEventListener('click', () => {
       const p = data.people.find((x) => x.email === b.dataset.cards);
@@ -72,6 +72,8 @@
     el.querySelectorAll('[data-jira-url]').forEach((x) => x.addEventListener('click', (e) => { e.preventDefault(); SC.openWindow(x.dataset.jiraUrl); }));
   }
 
+  // Russian or Uzbek when the browser lists either at all, since the team and its managers read those first
+  const pickLang = () => { const l = (navigator.languages || [navigator.language || 'en']).map((x) => x.slice(0, 2)); return l.find((x) => x === 'ru' || x === 'uz') || l[0] || 'en'; };
   const show = () => SC.showPanel(html(), bind);
   function load(p, refresh) {
     period = p; data = null; open = new Set(); show();

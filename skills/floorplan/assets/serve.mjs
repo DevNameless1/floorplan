@@ -263,7 +263,8 @@ const COMMITS_TEXT = `The person asks which commits belong to a Jira issue. Most
 what each commit changed. From the candidates below, pick the ones that belong to this issue and say in one plain
 sentence each why it fits. Say clearly that this is your judgment, not a record. Put the files they touched on the
 board as cards. If nothing fits, say so. Write for a manager who isn't a developer: say what was done for the
-issue, by whom and when, in plain words; leave out hashes and code terms. Answer in the language of the issue.`;
+issue, by whom and when, in plain words; leave out hashes and code terms. Answer in the language of the issue. Don't
+open with what you couldn't check or look up.`;
 async function commitsQuestion(issue = {}) {
   const f = (k) => String(issue[k] || '').slice(0, 500);
   const head = `Jira issue ${f('key')}: ${f('summary')}\nStatus: ${f('status') || '?'} · Assignee: ${f('assignee') || 'nobody'}\n\nCandidate commits from the last 60 days (short hash · date · author · repo · subject · files):\n`;
@@ -279,7 +280,8 @@ const TEAM_TEXT = `The person is a manager who isn't a developer and wants to kn
 commits below, explain in plain words: what got done for users and the business, grouped by part of the product
 (use the map's plain names, not folders), and what each person worked on. Mention work that looks unfinished
 (only on a side branch, or "WIP"). Leave out hashes, file names and code terms. Put the main parts that changed on
-the board as cards. Don't rank or judge people.`;
+the board as cards. Don't rank or judge people. Everything you need is in this message: don't say what you couldn't check
+or look up.`;
 const LANGS = { ru: 'Russian', uz: 'Uzbek', en: 'English' };
 async function teamQuestion(period, lang) {
   const days = PERIODS[period] || 7;
@@ -312,7 +314,8 @@ function load() {
   MODES = {
     ask: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json') },
     commits: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${COMMITS_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000 },
-    team: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${TEAM_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000 },
+    // the commits are in the question: no tools to reach for, so the answer is quick and doesn't apologize for them
+    team: { instructions: `${context}\n\n${TEAM_TEXT}\n\nReply with title (2-6 words), answer (Markdown) and items: map ids from the list above (n:<id>) of the parts that changed most, each with what changed, at most 8.`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000, noTools: true },
     flow: { instructions: core.floorplanFlowInstructions(G, 'cli'), schema: core.FLOORPLAN_FLOW_SCHEMA, file: path.join(here, '.cache', 'flow-schema.json') },
     // a code map: a change to the code is proposed first (read-only), then made once the person approves it
     ...(!G.meta?.blueprint && engine === 'claude' ? {

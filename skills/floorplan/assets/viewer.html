@@ -2173,7 +2173,7 @@ function showAnswer(raw, question) {
   const steps = clean(raw.steps);
   for (const s of steps) if (!items.some((x) => x.id === s.id)) items.push({ id: s.id, note: s.note });
   const a = { title: String(raw.title || 'Answer'), answer: String(raw.answer || ''), items: items.slice(0, 18), steps, followups: (raw.followups || []).map(String), question, used: raw.used };
-  if (!raw.fromHistory) Object.assign(a, hist.add({ kind: 'ask', session: askState.session, ...a }));
+  if (!raw.fromHistory) Object.assign(a, hist.add({ kind: 'ask', session: askState.session, ...a, ...(raw.solo ? { solo: true } : {}) }));
   else Object.assign(a, { at: raw.at, convo: raw.convo });
   askState.last = a;
   if (a.items.length) { state.answer = a; go('q:answer', { force: true, after: () => renderAnswer(a) }); }
@@ -2237,7 +2237,7 @@ function useConvo(convo) {
   askState.session = hist.all().filter((t) => t.convo === convo && t.kind === 'ask' && t.session).at(-1)?.session || null;
   askState.turns = [];
 }
-useConvo(hist.all().filter((t) => t.kind !== 'council').at(-1)?.convo || newConvo()); // a council keeps its own conversation
+useConvo(hist.all().filter((t) => t.kind !== 'council' && !t.solo).at(-1)?.convo || newConvo()); // a council or a one-off request keeps its own conversation
 $('#ask-hist').hidden = EXPORTED || !hist.all().length;
 $('#ask-hist').onclick = showHistory;
 $('#ask-agent').hidden = EXPORTED || !window.FLOORPLAN_SERVER;
@@ -2293,7 +2293,7 @@ function showHistory() {
   convos.sort((a, b) => b.at(-1).at - a.at(-1).at);
   sheetShell('History', `${convos.map((c) => `<div class="hconvo"><div class="hhead">${h(new Date(c[0].at).toLocaleString())} · ${plural(c.length, 'step')}${c[0].convo === askState.convo ? ' · current conversation' : ''}</div>
       ${c.map((t) => `<button class="hitem" data-h="${t.at}" title="${hk(t.question)}"><span class="k">${h(KIND[t.kind] || '')}</span>${h(t.question)}</button>`).join('')}
-      ${c[0].convo === askState.convo || c.some((t) => t.kind === 'council') ? '' : `<button class="btn soft" data-cont="${hk(c[0].convo)}">Continue this conversation</button>`}</div>`).join('') || '<p>Nothing asked yet.</p>'}
+      ${c[0].convo === askState.convo || c.some((t) => t.kind === 'council' || t.solo) ? '' : `<button class="btn soft" data-cont="${hk(c[0].convo)}">Continue this conversation</button>`}</div>`).join('') || '<p>Nothing asked yet.</p>'}
     <div class="sheet-actions"><button class="btn" data-hn>New conversation</button>${all.length ? '<button class="btn soft" data-hc>Clear history</button>' : ''}</div>`);
   sheet.querySelectorAll('[data-h]').forEach((b) => b.onclick = () => openTurn(all.find((t) => String(t.at) === b.dataset.h)));
   sheet.querySelectorAll('[data-cont]').forEach((b) => b.onclick = () => { useConvo(b.dataset.cont); toast('Your next question continues this conversation'); showHistory(); askInput.focus(); });
@@ -2563,7 +2563,13 @@ async function askAs(shown, mode, extra) {
   const lines = ['Thinking…'];
   const progress = (t) => { lines.push(t); showProgress(shown, lines.slice(-6)); };
   showProgress(shown, lines);
-  try { showAnswer(await askViaCli(shown, progress, mode, undefined, undefined, extra), shown); }
+  try {
+    const raw = await askViaCli(shown, progress, mode, undefined, undefined, extra);
+    // a one-off: its own conversation in history, and the Ask conversation stays as it was
+    const convo = askState.convo, session = askState.session;
+    askState.convo = newConvo(); askState.session = null;
+    try { showAnswer({ ...raw, solo: true }, shown); } finally { askState.convo = convo; askState.session = session; }
+  }
   catch (e) { if (e?.name === 'AbortError') showFailure(shown, 'cancelled'); else showFailure(shown, e?.code || 'upstream_error', e?.message || String(e)); }
   finally { setBusy(false); }
 }
