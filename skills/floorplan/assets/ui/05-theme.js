@@ -34,7 +34,7 @@
   status.setAttribute('role', 'status');
   document.body.appendChild(status);
 
-  const btn = SC.addHeaderButton({ id: 'theme-toggle', svg: ICON.auto, onClick: () => {
+  const btn = SC.addHeaderButton({ id: 'theme-toggle', label: 'Theme', svg: ICON.auto, menu: true, onClick: () => {
     const next = NEXT[T.get()];
     T.set(next);
     status.textContent = `Theme is now ${next === 'auto' ? 'Auto, following your device' : WORD[next]}.`;
@@ -43,6 +43,7 @@
   const show = () => {
     const c = T.get();
     btn.querySelector('svg').innerHTML = ICON[c];
+    btn.querySelector('.bl').textContent = `Theme: ${NAME[c]}`;
     const text = `Theme: ${NAME[c]}. Press for ${WORD[NEXT[c]]}.`;
     btn.title = text;
     btn.setAttribute('aria-label', text);

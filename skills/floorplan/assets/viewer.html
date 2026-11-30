@@ -254,7 +254,9 @@ svg.dim .edge:not(.hl) { opacity: .1; }
 #flowmenu, #legend { top: 44px; right: 0; width: 320px; }
 #more-wrap[hidden] { display: none; }
 #moremenu { top: 44px; right: 0; min-width: 210px; }
-#moremenu .btn { display: flex; width: 100%; justify-content: flex-start; }
+#moremenu .btn { display: flex; width: 100%; padding: 0 14px; justify-content: flex-start; }
+#moremenu .btn .bl { display: inline; }
+#moremenu .btn .badge { position: static; }
 #flowmenu .r { padding: 10px 12px; border-radius: 12px; cursor: pointer; transition: background .15s var(--ease); }
 #flowmenu .r:hover { background: rgba(var(--ink), .07); }
 #flowmenu .r b { font-weight: 500; display: block; }
@@ -541,6 +543,7 @@ html.wk svg.dim .node:not(.hl) foreignObject { opacity: .28; }
   .brand #proj-name { display: none; }
   header .rel { position: static; } /* Flows and Filters open under the bar, inside the screen, wherever the bar wrapped */
   #flowmenu, #legend { position: fixed; top: calc(var(--hh, 56px) + 4px); left: 8px; right: auto; width: min(320px, calc(100% - 16px)); max-height: 60vh; overflow: auto; }
+  #moremenu { position: fixed; top: calc(var(--hh, 56px) + 4px); right: 8px; left: auto; max-height: 60vh; overflow: auto; }
   .hr .btn { position: relative; padding: 0; justify-content: center; }
   .hr .btn .bl { display: none; }
   .hr .btn .badge { position: absolute; }

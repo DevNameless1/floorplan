@@ -246,7 +246,7 @@
 
   // ---------- chrome ----------
   const btn = SC.addHeaderButton({
-    id: 'btn-health', label: PLAN ? 'Review' : 'Health', icon: 'health',
+    id: 'btn-health', menu: true, label: PLAN ? 'Review' : 'Health', icon: 'health',
     onClick: () => (isOpen ? closeList() : openList()),
   });
   const badge = document.createElement('span');
