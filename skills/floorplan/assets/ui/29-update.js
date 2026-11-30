@@ -95,7 +95,7 @@
     }
   }
 
-  SC.addHeaderButton({ id: 'btn-update', label: 'Update floorplan', icon: 'update', title: 'Get the newest code and redraw the map', onClick: () => (last?.length ? run() : check().then(() => { if (!last?.length) { box.innerHTML = '<h4>The map is up to date</h4><div class="u-list">No project changed since it was made. Update anyway?</div><div class="u-row"><button class="btn soft" data-later>Close</button><button class="btn" data-go>Update floorplan</button></div>'; box.hidden = false; box.querySelector('[data-later]').onclick = () => { box.hidden = true; }; box.querySelector('[data-go]').onclick = run; } })) });
+  SC.addHeaderButton({ id: 'btn-update', label: 'Update floorplan', icon: 'update', menu: true, title: 'Get the newest code and redraw the map', onClick: () => (last?.length ? run() : check().then(() => { if (!last?.length) { box.innerHTML = '<h4>The map is up to date</h4><div class="u-list">No project changed since it was made. Update anyway?</div><div class="u-row"><button class="btn soft" data-later>Close</button><button class="btn" data-go>Update floorplan</button></div>'; box.hidden = false; box.querySelector('[data-later]').onclick = () => { box.hidden = true; }; box.querySelector('[data-go]').onclick = run; } })) });
   check();
   setInterval(check, 10 * 60e3);
 })();

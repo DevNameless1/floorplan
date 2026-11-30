@@ -2697,14 +2697,16 @@ function fitHeader() {
   requestAnimationFrame(() => {
     fitQueued = false;
     const ext = $('#hdr-ext'), wrap = $('#more-wrap');
-    for (const b of [...moreMenu.children]) ext.appendChild(b);
-    wrap.hidden = true;
+    for (const b of moreMenu.querySelectorAll(':scope > :not([data-menu])')) ext.appendChild(b);
+    const pinned = moreMenu.firstElementChild; // buttons that always live in the menu stay below the ones that overflowed
+    wrap.hidden = !moreMenu.children.length;
     if (getComputedStyle(headerEl).display === 'grid') {
       const hc = headerEl.querySelector('.hc'), hr = headerEl.querySelector('.hr');
       const tooWide = () => { const r = hr.getBoundingClientRect(); return r.right > innerWidth - 4 || r.left < hc.getBoundingClientRect().right + 8; };
       if (tooWide()) {
         wrap.hidden = false;
-        while (tooWide() && ext.lastElementChild) moreMenu.prepend(ext.lastElementChild);
+        let at = pinned;
+        while (tooWide() && ext.lastElementChild) at = moreMenu.insertBefore(ext.lastElementChild, at);
       }
     }
     if (!moreMenu.children.length) moreMenu.classList.remove('open');
@@ -2803,12 +2805,12 @@ window.Floorplan = Object.freeze({
     return true;
   },
   // chrome
-  addHeaderButton({ id, label = '', icon: ic, svg, title = '', onClick }) {
+  addHeaderButton({ id, label = '', icon: ic, svg, title = '', onClick, menu = false }) {
     const b = document.createElement('button');
     b.className = 'btn' + (label ? '' : ' icon'); if (id) b.id = id; b.title = title || label; if (label) b.setAttribute('aria-label', label);
     b.innerHTML = `${svg ? `<svg class="i" viewBox="0 0 24 24">${svg}</svg>` : ic ? iconI(ic) : ''}${label ? `<span class="bl">${h(label)}</span>` : ''}`;
     b.onclick = (ev) => { ev.stopPropagation(); onClick?.(ev, b); };
-    $('#hdr-ext').appendChild(b);
+    if (menu) { b.dataset.menu = '1'; moreMenu.appendChild(b); } else $('#hdr-ext').appendChild(b);
     fitHeader();
     return b;
   },
