@@ -65,8 +65,8 @@ test('the only commands pre-approved are the skill’s own scripts, and that lis
   const granted = /^allowed-tools:\n((?: {2}- .*\n?)+)/m.exec(front + '\n')?.[1].trim().split('\n').map((l) => l.replace(/^\s*- /, '').trim());
   assert.deepEqual(granted, SCRIPTS.map((s) => `Bash(node \${CLAUDE_SKILL_DIR}/scripts/${s} *)`), `SKILL.md allowed-tools: exactly the skill's own scripts. ${UPDATE}`);
   const scripts = fs.readdirSync(path.join(SKILL, 'scripts')).filter((n) => !fs.statSync(path.join(SKILL, 'scripts', n)).isDirectory()).sort();
-  // jira.mjs sends a token to Jira, so it's left out of the pre-approved list and asks every time
-  assert.deepEqual(scripts, [...SCRIPTS, 'jira.mjs'].sort(), `scripts/ list. ${UPDATE}`);
+  // jira.mjs sends a token to Jira and accounts.mjs decides who may sign in, so both ask every time
+  assert.deepEqual(scripts, [...SCRIPTS, 'accounts.mjs', 'jira.mjs'].sort(), `scripts/ list. ${UPDATE}`);
 });
 
 test('it reaches the internet in one place: the waitlist, only when someone signs up', () => {

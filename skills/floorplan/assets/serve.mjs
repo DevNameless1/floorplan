@@ -191,8 +191,65 @@ if (cli) { try { version = execFileSync(cli.cmd, [...cli.args, '--version'], { e
 
 // The page, the graph, and the instructions and answer schema (from query.mjs's inlined graph-query
 // code). Loaded at start and again whenever the map is rebuilt.
-const inject = `<script>window.FLOORPLAN_SERVER=${scriptJson({ token, cli: !!cli, engine, want, version, model: model || null, change: canChange, code: engine === 'claude', editor })};</script>`;
-let page, G, core, MODES;
+const inject = (user) => `<script>window.FLOORPLAN_SERVER=${scriptJson({ token, cli: !!cli, engine, want, version, model: model || null, change: canChange && user?.role !== 'manager', code: engine === 'claude', editor, ...(user ? { login: user.login, role: user.role } : {}) })};</script>`;
+let page, rawHtml, G, core, MODES;
+const pages = new Map(); // one page per signed-in person: the page carries their login and role
+const pageFor = (user) => {
+  const k = user ? `${user.role}|${user.login}` : '';
+  if (!pages.has(k)) pages.set(k, withPolicy(rawHtml.replace('</head>', inject(user) + '</head>'), 'local'));
+  return pages.get(k);
+};
+
+// ---------- sign-in: optional accounts with a role, from floorplan/accounts.json (scrypt hashes) ----------
+// This separates what each role sees; whoever holds the machine holds the code, so it isn't a security boundary.
+const ACCOUNTS = path.join(here, 'accounts.json');
+const SESSIONS = path.join(here, '.cache', 'sessions.json');
+const accounts = () => { try { return readJson(ACCOUNTS).users || []; } catch { return null; } };
+const MANAGER_BLOCKED = new Set(['change', 'propose', 'apply']);
+function checkPassword(user, password) {
+  const [kind, N, r, p, salt, hash] = String(user?.hash || '').split('$');
+  if (kind !== 'scrypt' || !hash) return false;
+  const want = Buffer.from(hash, 'hex');
+  const got = crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), want.length, { N: Number(N), r: Number(r), p: Number(p), maxmem: 256 << 20 });
+  return crypto.timingSafeEqual(got, want);
+}
+let sessions = {};
+try { sessions = readJson(SESSIONS); } catch {}
+const saveSessions = () => { try { fs.mkdirSync(path.dirname(SESSIONS), { recursive: true }); fs.writeFileSync(SESSIONS, JSON.stringify(sessions), { mode: 0o600 }); } catch {} };
+function whoIs(req) {
+  const list = accounts();
+  if (!list) return { open: true };
+  const id = /(?:^|;\s*)fp_session=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
+  const sess = id && sessions[id];
+  if (!sess || sess.until < Date.now()) return null;
+  const user = list.find((u) => u.login === sess.login);
+  return user ? { login: user.login, role: user.role === 'manager' ? 'manager' : 'developer', id } : null;
+}
+const SIGNIN = (failed) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Floorplan</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:15px/1.5 -apple-system,system-ui,sans-serif}
+form{width:min(320px,90vw);display:grid;gap:10px;padding:28px;border-radius:20px;background:#1c1c1e;box-shadow:0 10px 40px #0008}
+h1{font-size:18px;margin:0 0 6px}input{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid #333;background:#111;color:inherit}
+button{font:inherit;font-weight:600;padding:10px;border:0;border-radius:10px;background:#eee;color:#111;cursor:pointer}p{margin:0;color:#ff6b6b;font-size:13px}</style></head>
+<body><form method="post" action="/login"><h1>Sign in to the map</h1>${failed ? '<p>Wrong login or password.</p>' : ''}
+<input name="login" placeholder="Login" autocomplete="username" required autofocus><input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
+<button>Sign in</button></form></body></html>`;
+function signIn(req, res) {
+  let raw = '';
+  req.on('data', (d) => { raw += d; if (raw.length > 4000) req.destroy(); });
+  req.on('end', () => {
+    const f = new URLSearchParams(raw);
+    const user = (accounts() || []).find((u) => u.login === f.get('login'));
+    let ok = false;
+    try { ok = !!user && checkPassword(user, f.get('password') || ''); } catch {}
+    if (!ok) return setTimeout(() => { res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(SIGNIN(true)); }, 1000);
+    const id = crypto.randomBytes(32).toString('hex');
+    for (const [k, v] of Object.entries(sessions)) if (v.until < Date.now()) delete sessions[k];
+    sessions[id] = { login: user.login, until: Date.now() + 30 * 864e5 };
+    saveSessions();
+    res.writeHead(303, { Location: '/', 'Set-Cookie': `fp_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}` });
+    res.end();
+  });
+}
 // The whole product at a glance, put in front of every question so the agent starts from all of it (the full
 // map is too big to send): systems, flows and recent work, plus which parts talk to which and how.
 function productContext(g, q) {
@@ -394,7 +451,8 @@ function load() {
   const c = new Function(`${coreSrc.replace(/^import .*$/gm, '')}; return { FLOORPLAN_ANSWER_SCHEMA, FLOORPLAN_FLOW_SCHEMA, FLOORPLAN_CHANGE_SCHEMA, floorplanAskInstructions, floorplanFlowInstructions, floorplanChangeInstructions, createGraphQuery };`)();
   c.q = c.createGraphQuery(g);
   // the served page's policy covers this script too, and lets the page talk to this server and nothing else
-  page = withPolicy(html.replace('</head>', inject + '</head>'), 'local');
+  rawHtml = html; pages.clear();
+  page = pageFor(null);
   G = g; core = c;
   const context = productContext(g, c.q);
   // kinds of request: a question (answer + board), a new guided flow, and for a blueprint, a change to the
@@ -817,6 +875,7 @@ function ask(req, res, body) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
   if (!cli) { send('failure', { code: 'cli_missing', message: `${ENGINES[want].name} not found.` }); return res.end(); }
+  if (req.fpUser?.role === 'manager' && MANAGER_BLOCKED.has(body.mode)) { send('failure', { code: 'forbidden', message: 'Changing code is for developers.' }); return res.end(); }
   res.pick = pickFrom(body);
   if (body.mode === 'commits' || body.mode === 'team') {
     const built = body.mode === 'commits' ? commitsQuestion(body.issue) : teamQuestion(body.period, body.lang);
@@ -1092,7 +1151,21 @@ const server = http.createServer((req, res) => {
   if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(String(req.headers.host || '').toLowerCase())) { res.writeHead(403); return res.end('unknown host'); }
   const url = new URL(req.url, `http://${req.headers.host}`);
   const sameOrigin = !req.headers.origin || req.headers.origin === `http://${req.headers.host}`;
+  const user = whoIs(req);
+  req.fpUser = user;
+  if (req.method === 'POST' && url.pathname === '/login' && sameOrigin) return signIn(req, res);
+  if (req.method === 'POST' && url.pathname === '/logout' && sameOrigin) {
+    if (user?.id) { delete sessions[user.id]; saveSessions(); }
+    res.writeHead(303, { Location: '/', 'Set-Cookie': 'fp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+    return res.end();
+  }
+  if (!user) {
+    if (url.pathname.startsWith('/api/')) { res.writeHead(401); return res.end(); }
+    if (url.pathname === '/' || url.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(SIGNIN(false)); }
+  }
   if (url.pathname.startsWith('/api/')) {
+    // a manager sees the map, Team and answers; changing code and the agent's tools stay with developers
+    if (user?.role === 'manager' && req.method === 'POST' && (url.pathname === '/api/agent' || url.pathname === '/api/plan/undo')) { res.writeHead(403); return res.end(); }
     // EventSource can't send headers, so the events stream takes the token in the query string
     const given = req.headers['x-floorplan-token'] || (url.pathname === '/api/events' ? url.searchParams.get('token') : null);
     if (!sameOrigin || given !== token) { res.writeHead(403); return res.end(); }
@@ -1213,7 +1286,7 @@ const server = http.createServer((req, res) => {
     }
     res.writeHead(404); return res.end();
   }
-  if (url.pathname === '/' || url.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(page); }
+  if (url.pathname === '/' || url.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(user?.open ? page : pageFor(user)); }
   let file;
   try { file = path.join(here, decodeURIComponent(url.pathname)); } catch { res.writeHead(400); return res.end('bad address'); }
   // inside this folder only: a neighbour like ../floorplan-old/ also starts with this folder's path

@@ -25,7 +25,8 @@ async function serve(env = {}, at = root) {
     server.on('exit', (code) => reject(new Error(`server exited (${code}): ${out}`)));
   });
   const html = await (await fetch(base + '/')).text();
-  const page = JSON.parse(/window\.FLOORPLAN_SERVER=(\{.*?\});/.exec(html)[1]);
+  const m = /window\.FLOORPLAN_SERVER=(\{.*?\});/.exec(html);
+  const page = m ? JSON.parse(m[1]) : {}; // a map with accounts shows its sign-in page instead
   return { base, token: page.token, calls: () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
 }
 const get = async (s, p) => (await fetch(s.base + p, { headers: { 'x-floorplan-token': s.token } })).json();
@@ -158,4 +159,38 @@ test('the map tells when code moved since it was built, and Update pulls, redraw
   assert.ok(allowed.includes('Read(./**)'));
   assert.ok(agent.includes('Read(floorplan/.cache/server.json)'), 'the server token stays out of reach');
   assert.equal((await get(s, '/api/map-status')).changed.length, 0, 'after the update nothing is pending');
+});
+
+test('with accounts the map asks to sign in, and a manager can read but not change code or agent settings', async () => {
+  const acc = path.join(root, 'floorplan', 'accounts.json');
+  const add = (login, role, pw) => execFileSync(process.execPath, [path.join(REPO, 'skills', 'floorplan', 'scripts', 'accounts.mjs'), root, 'add', login, role], { input: `${pw}\n${pw}\n` });
+  add('boss', 'manager', 'boss-pass-1'); add('dev', 'developer', 'dev-pass-12');
+  assert.doesNotMatch(fs.readFileSync(acc, 'utf8'), /boss-pass-1|dev-pass-12/, 'only hashes are stored');
+  try {
+    const s = await serve();
+    const home = await (await fetch(s.base + '/')).text();
+    assert.match(home, /Sign in to the map/);
+    assert.doesNotMatch(home, /FLOORPLAN_SERVER/, 'no API token before sign-in');
+    assert.equal((await fetch(s.base + '/api/activity', { headers: { 'x-floorplan-token': 'x' } })).status, 401);
+    const login = (l, p) => fetch(s.base + '/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ login: l, password: p }) });
+    assert.equal((await login('boss', 'wrong')).status, 401);
+    const ok = await login('boss', 'boss-pass-1');
+    assert.equal(ok.status, 303);
+    const cookie = ok.headers.get('set-cookie').split(';')[0];
+    assert.match(ok.headers.get('set-cookie'), /HttpOnly/);
+    const page = await (await fetch(s.base + '/', { headers: { cookie } })).text();
+    if (!/FLOORPLAN_SERVER=/.test(page)) throw new Error('cookie ' + cookie + ' page: ' + page.slice(0, 300));
+    const S = JSON.parse(/window\.FLOORPLAN_SERVER=(\{.*?\});/.exec(page)[1]);
+    assert.equal(S.role, 'manager'); assert.equal(S.login, 'boss');
+    const h = { cookie, 'x-floorplan-token': S.token, 'content-type': 'application/json' };
+    assert.equal((await fetch(s.base + '/api/activity?period=week', { headers: h })).status, 200, 'Team works for a manager');
+    assert.equal((await fetch(s.base + '/api/agent', { method: 'POST', headers: h, body: '{}' })).status, 403);
+    const change = await (await fetch(s.base + '/api/ask', { method: 'POST', headers: h, body: JSON.stringify({ mode: 'change', question: 'x' }) })).text();
+    assert.match(change, /event: failure[\s\S]*forbidden/);
+    const devCookie = (await login('dev', 'dev-pass-12')).headers.get('set-cookie').split(';')[0];
+    const devS = JSON.parse(/window\.FLOORPLAN_SERVER=(\{.*?\});/.exec(await (await fetch(s.base + '/', { headers: { cookie: devCookie } })).text())[1]);
+    assert.equal(devS.role, 'developer');
+    await fetch(s.base + '/logout', { method: 'POST', redirect: 'manual', headers: { cookie } });
+    assert.match(await (await fetch(s.base + '/', { headers: { cookie } })).text(), /Sign in to the map/, 'signed out');
+  } finally { fs.rmSync(acc, { force: true }); }
 });

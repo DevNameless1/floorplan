@@ -2196,9 +2196,12 @@ function cancelAsk() {
 // as recent work. What changed is kept across that reload in sessionStorage, with an Undo.
 const CHANGE_KEY = 'floorplan-change';
 // a server whose engine can't be held to the plan's format says change: false
+// a manager signs in to read: Ask and Council, no code changes and no agent settings
+const MANAGER = window.FLOORPLAN_SERVER?.role === 'manager';
 const canChange = () => askState.engine === 'cli' && (PLAN ? window.FLOORPLAN_SERVER?.change !== false : !!window.FLOORPLAN_SERVER?.code);
+const mayEdit = () => canChange() && !MANAGER;
 function setAskMode(m) {
-  askState.mode = canChange() && (m === 'change' || (m === 'council' && !PLAN)) ? m : 'ask';
+  askState.mode = (mayEdit() && m === 'change') || (canChange() && m === 'council' && !PLAN) ? m : 'ask';
   $('#ask-mode')?.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.m === askState.mode); b.setAttribute('aria-pressed', String(b.dataset.m === askState.mode)); });
   if (askState.engine) askInput.placeholder = askState.mode === 'council' ? COUNCIL_HINT : askState.mode === 'change' ? (PLAN ? 'Ask for a change, e.g. “also plan out refunds”…' : 'Describe a code change: you see the plan before anything is edited…') : `Ask anything about ${G.project.name}…`;
   askSend.title = askState.busy ? 'Stop' : askState.mode === 'council' ? 'Ask the council' : askState.mode === 'change' ? (PLAN ? 'Make this change' : 'Plan this change') : 'Ask';
@@ -2208,7 +2211,7 @@ function addModeSwitch() {
   const sw = document.createElement('span');
   sw.id = 'ask-mode';
   sw.innerHTML = PLAN ? '<button type="button" data-m="ask" title="Ask a question about the plan">Ask</button><button type="button" data-m="change" title="Ask for a change, addition or removal, and the map is redrawn">Change</button>'
-    : '<button type="button" data-m="ask" title="Ask a question about the code">Ask</button><button type="button" data-m="change" title="Ask for a code change: you see what will change and what it affects, and nothing is edited until you approve">Change code</button><button type="button" data-m="council" title="A programmer, an analyst, a risk manager and a tester look at it side by side, then a summary explains where it leads. Runs 5 agents; changes nothing.">Council</button>';
+    : '<button type="button" data-m="ask" title="Ask a question about the code">Ask</button>' + (MANAGER ? '' : '<button type="button" data-m="change" title="Ask for a code change: you see what will change and what it affects, and nothing is edited until you approve">Change code</button>') + '<button type="button" data-m="council" title="A programmer, an analyst, a risk manager and a tester look at it side by side, then a summary explains where it leads. Runs 5 agents; changes nothing.">Council</button>';
   sw.querySelectorAll('button').forEach((b) => b.onclick = () => { setAskMode(b.dataset.m); askInput.focus(); });
   $('#ask-form').prepend(sw);
   setAskMode('ask');
@@ -2232,7 +2235,7 @@ function useConvo(convo) {
 useConvo(hist.all().filter((t) => t.kind !== 'council' && !t.solo).at(-1)?.convo || newConvo()); // a council or a one-off request keeps its own conversation
 $('#ask-hist').hidden = EXPORTED || !hist.all().length;
 $('#ask-hist').onclick = showHistory;
-$('#ask-agent').hidden = EXPORTED || !window.FLOORPLAN_SERVER;
+$('#ask-agent').hidden = EXPORTED || !window.FLOORPLAN_SERVER || MANAGER;
 $('#ask-agent').onclick = showAgentPanel;
 /** The conversation's earlier turns, folded, above an answer. */
 function earlierTurns(a) {
@@ -2430,7 +2433,7 @@ function showCouncil(c, tab = 'summary') {
   const draw = () => {
     sheetShell(c.question, `<div class="ctabs" role="tablist">${Object.keys(COUNCIL).map((k) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}${part(k).error ? ' bad' : ''}">${COUNCIL[k]}</button>`).join('')}</div>
       ${a.error ? `<p class="err">${h(a.error)}</p>` : `<p><strong>${h(view.title)}</strong></p>${md(a.answer)}${usedBlock(a.used)}`}
-      ${canChange() && !PLAN ? `<div class="sheet-actions"><button class="btn" data-act="build" title="Plans a code change from the request and every expert's answer. You see the plan before anything is edited.">${iconI('right')}Plan the change from this council</button></div>` : ''}`);
+      ${mayEdit() && !PLAN ? `<div class="sheet-actions"><button class="btn" data-act="build" title="Plans a code change from the request and every expert's answer. You see the plan before anything is edited.">${iconI('right')}Plan the change from this council</button></div>` : ''}`);
     sheet.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => showCouncil(c, b.dataset.tab));
     sheet.querySelector('[data-act="build"]')?.addEventListener('click', () => {
       setAskMode('change');
