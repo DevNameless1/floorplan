@@ -22,10 +22,10 @@ const cwd = path.resolve(here, '..', repo);
 const safe = ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '--no-pager'];
 const LONG = ['--output', '--ext-diff', '--textconv', '--exec', '--upload-pack', '--receive-pack', '--config', '--git-dir', '--work-tree', '--namespace', '--no-index', '--repo'];
 // git takes any unambiguous start of a long option (--out= for --output=), so a prefix of a refused one is refused too
-const BAD = { test: (a) => /^-(c|o)/.test(a) || (a.startsWith('--') && a.split('=')[0].length >= 4 && LONG.some((o) => o.startsWith(a.split('=')[0]) || a.startsWith(o))) };
+const BAD = { test: (a) => /^-(c|o)/.test(a) || (a.startsWith('--') && a.split('=')[0].length >= 3 && LONG.some((o) => o.startsWith(a.split('=')[0]) || a.startsWith(o))) };
 // the agent's Read rules keep it away from secrets; `git show HEAD:.env` must not get around them
 const SECRET = /(^|[/:])\.env(\.|$)|\.(pem|key)$/;
-const spawnText = (a) => execFileSync('git', [...safe, ...a], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean);
+const spawnText = (a) => execFileSync('git', [...safe, ...a], { cwd, encoding: 'utf8', env: { ...process.env, GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS: '1' } }).split('\n').filter(Boolean);
 const NAME = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/;
 
 let argv;
@@ -47,15 +47,18 @@ if (verb === 'look') {
   if (bad) fail(`Not allowed: ${bad}`);
   // a force push or a deleted remote branch can take away other people's commits
   if (cmd === 'push' && args.some((a) => /^(-f|--force|--mirror|--delete|-d|--prune|\+|:)/.test(a) || /^-[a-zA-Z]*f/.test(a))) fail('push without --force, --delete, --mirror, --prune or +/: refspecs.');
-  // the code goes only where the repo already pushes, never to an address the agent names
   if (cmd === 'push') {
+    // one fixed form, so the destination is always a remote the repo already has: push <remote> [<branch>] [-u]
+    const up = args.filter((a) => a === '-u' || a === '--set-upstream');
+    const [to, branch, extra] = args.filter((a) => !up.includes(a));
     const remotes = spawnText(['remote']);
-    const to = args.find((a) => !a.startsWith('-'));
-    if (!to || !remotes.includes(to)) fail(`push needs one of this repo's remotes first: ${remotes.join(', ') || 'none'}`);
-  }
-  // named files only: "add ." or -A could stage a secret file nobody meant to commit
-  if (cmd === 'add' && (!args.length || args.some((a) => a.startsWith('-') || a === '.' || /[*?[]/.test(a)))) fail('add takes the files to stage by name.');
-  argv = [...safe, cmd, ...args];
+    if (!remotes.includes(to) || extra !== undefined || (branch !== undefined && !NAME.test(branch))) fail(`push <remote> [<branch>] [-u], where <remote> is one of: ${remotes.join(', ') || 'none'}`);
+    argv = [...safe, 'push', ...(up.length ? ['-u'] : []), '--', to, ...(branch ? [branch] : [])];
+  } else if (cmd === 'add') {
+    // existing files by name: "add .", a folder or pathspec magic could stage a secret file nobody meant to commit
+    if (!args.length || !args.every((a) => !a.startsWith('-') && !a.startsWith(':') && fs.statSync(path.resolve(cwd, a), { throwIfNoEntry: false })?.isFile() && path.resolve(cwd, a).startsWith(cwd + path.sep))) fail('add takes existing files by name.');
+    argv = [...safe, 'add', '--', ...args];
+  } else argv = [...safe, cmd, ...args];
 } else fail('usage: git.mjs look <repo> <command> [args] | git.mjs branch <repo> <new branch> [<base>]');
 
-spawn('git', argv, { cwd, stdio: 'inherit', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EXTERNAL_DIFF: '' } }).on('exit', (code) => process.exit(code ?? 1));
+spawn('git', argv, { cwd, stdio: 'inherit', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EXTERNAL_DIFF: '', GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS: '1' } }).on('exit', (code) => process.exit(code ?? 1));

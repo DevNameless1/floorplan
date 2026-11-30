@@ -45,6 +45,13 @@ process.stdin.on('end', () => {
     } });
     return;
   }
+  // a proposed code change lists the file it would edit
+  if (schema.includes('"edits"')) {
+    out({ type: 'result', subtype: 'success', is_error: false, session_id: 'test-session', structured_output: {
+      title: 'Refunds', answer: 'Add refunds.', edits: [{ path: 'shop-api/routes/orders.js', change: 'changed', note: 'Adds the endpoint.' }], items: [],
+    } });
+    return;
+  }
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node floorplan/query.mjs overview' } }] } });
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'shop-api/routes/orders.js' } }] } });
   out({ type: 'result', subtype: 'success', is_error: false, session_id: 'test-session', structured_output: {

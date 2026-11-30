@@ -854,7 +854,10 @@ function codexRun(body, mode) {
   };
 }
 // the files each proposal said it would edit, by session: Apply may touch only these
-const proposals = new Map();
+// kept on disk so a proposal opened from history can still be applied after the server restarts
+const PROPOSALS = path.join(here, '.cache', 'proposals.json');
+const proposals = new Map((() => { try { return Object.entries(JSON.parse(fs.readFileSync(PROPOSALS, 'utf8'))); } catch { return []; } })());
+const saveProposals = () => { try { fs.mkdirSync(path.dirname(PROPOSALS), { recursive: true }); fs.writeFileSync(PROPOSALS, JSON.stringify(Object.fromEntries(proposals))); } catch {} };
 const DENIED = /(^|\/)(\.git|\.claude)(\/|$)|^floorplan(\/|$)|(^|\/)\.mcp\.json$/i;
 /**
  * The absolute path of a file the agent may edit, or null. Plain characters only (a permission rule can't be
@@ -969,6 +972,7 @@ function answer(res, send, body) {
         proposals.set(a.session, a.edits.map((e) => e.abs));
         for (const e of a.edits) delete e.abs;
         if (proposals.size > 20) proposals.delete(proposals.keys().next().value);
+        saveProposals();
       }
       send('answer', a);
     }, (e) => { if (e !== CLOSED) send('failure', { code: failCode(e.message), message: e.message }); })
@@ -1103,6 +1107,7 @@ async function applyCode(res, send, body) {
     const paths = proposals.get(String(body.session));
     if (!paths?.length) { send('failure', { code: 'cli_error', message: 'This proposal is no longer known to the map server. Ask for the change again.' }); return; }
     proposals.delete(String(body.session)); // one Apply per proposal
+    saveProposals();
     let data = await runAgent(res, send, { question: 'Approved. Make the changes now.', session: String(body.session), mode: 'apply', paths });
     let check = await goCheck(paths, send);
     // the same failure twice means the agent can't fix it within the approved files (timings aside)

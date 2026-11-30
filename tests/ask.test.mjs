@@ -238,3 +238,16 @@ test('a proposed change may look at git only through the checked wrapper, and no
   assert.ok(allowed.includes('Bash(node floorplan/git.mjs look:*)'), allowed.join(' '));
   assert.ok(!allowed.some((r) => /^Bash\(git|git\.mjs (branch|change)/.test(r)), 'no rule on git itself, no branch before approval');
 });
+
+test('an approved proposal can still be applied after the map server restarts', async () => {
+  const first = await serve({ FLOORPLAN_CLAUDE: path.join(FAKE, 'fake-claude.mjs'), FLOORPLAN_CODEX: path.join(root, 'no-such-cli') });
+  const [p] = pick(await ask(first, 'Add refunds', undefined, 'propose'), 'answer');
+  assert.equal(p.edits.length, 1);
+  servers.at(-1).kill();
+  const again = await serve({ FLOORPLAN_CLAUDE: path.join(FAKE, 'fake-claude.mjs'), FLOORPLAN_CODEX: path.join(root, 'no-such-cli') });
+  const events = await ask(again, 'Add refunds', p.session, 'apply');
+  assert.deepEqual(pick(events, 'failure'), []);
+  const { args } = again.calls()[0];
+  assert.ok(args.some((a) => a.startsWith('Edit(/') && a.endsWith('shop-api/routes/orders.js)')), 'Edit only the approved file');
+  assert.match(pick(await ask(again, 'Add refunds', p.session, 'apply'), 'failure')[0].message, /no longer known/, 'one Apply per proposal');
+});

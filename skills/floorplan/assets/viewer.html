@@ -2295,6 +2295,10 @@ async function showAgentPanel() {
 }
 function openTurn(t) {
   if (t.kind === 'council') return showCouncil({ ...t, fromHistory: true });
+  if (t.kind === 'proposal' && t.edits?.length && t.session && window.FLOORPLAN_SERVER?.change) {
+    useConvo(t.convo);
+    return showProposal({ title: t.title, answer: t.plain ?? t.answer, items: t.items || [], steps: [], followups: [], question: t.question, edits: t.edits, session: t.session, used: t.used }, t.affected || 0);
+  }
   useConvo(t.convo);
   showAnswer({ ...t, fromHistory: true }, t.question);
 }
@@ -2345,10 +2349,16 @@ async function requestCodeChange(question, prompt = question) {
   const onMap = edits.filter((e) => Q.exists('f:' + e.path)).map((e) => ({ id: 'f:' + e.path, note: `${verb[e.change] || 'Will change'}: ${e.note || ''}` }));
   const affected = (r.items || []).filter((x) => x && Q.exists(String(x.id)) && !onMap.some((m) => m.id === x.id)).map((x) => ({ id: String(x.id), note: `Affected: ${x.note || ''}` }));
   const p = { title: String(r.title || 'Proposed change'), answer: String(r.answer || ''), items: [...onMap, ...affected].slice(0, 24), steps: [], followups: [], question, edits, session: r.session, used: r.used };
-  hist.add({ kind: 'proposal', question, used: r.used, title: p.title, answer: `${p.answer}${edits.length ? `\n\n**Files to edit:**\n${edits.map((e) => `- \`${e.path}\` · ${verb[e.change] || 'Will change'}: ${e.note || ''}`).join('\n')}` : ''}`, items: p.items });
+  // the edits and the agent's session go into history too, so Apply still works when the proposal is opened from there
+  hist.add({ kind: 'proposal', question, used: r.used, title: p.title, answer: `${p.answer}${edits.length ? `\n\n**Files to edit:**\n${edits.map((e) => `- \`${e.path}\` · ${verb[e.change] || 'Will change'}: ${e.note || ''}`).join('\n')}` : ''}`, items: p.items, edits, session: r.session, plain: p.answer, affected: affected.length });
+  showProposal(p, affected.length);
+}
+const VERB = { new: 'New', changed: 'Will change', deleted: 'Will delete' };
+function showProposal(p, affected) {
   askState.last = p;
+  const { question, edits } = p, verb = VERB;
   const render = () => {
-    const list = edits.length ? `<p><strong>Files to edit (${edits.length})</strong></p><ul>${edits.map((e) => `<li><code>${h(e.path)}</code> · ${h(verb[e.change] || 'Will change')}: ${h(e.note || '')}</li>`).join('')}</ul>${affected.length ? `<p><strong>Also affected:</strong> ${affected.length} item(s), shown on the board</p>` : ''}` : '';
+    const list = edits.length ? `<p><strong>Files to edit (${edits.length})</strong></p><ul>${edits.map((e) => `<li><code>${h(e.path)}</code> · ${h(verb[e.change] || 'Will change')}: ${h(e.note || '')}</li>`).join('')}</ul>${affected ? `<p><strong>Also affected:</strong> ${affected} item(s), shown on the board</p>` : ''}` : '';
     sheetShell(question, `${md(p.answer)}${list}${usedBlock(p.used)}
       <div class="sheet-actions">${edits.length ? `<button class="btn" data-cc="apply">${iconI('right')}Apply changes</button><button class="btn soft" data-cc="cancel">Cancel</button>` : ''}</div>`);
     sheet.querySelector('[data-cc="cancel"]')?.addEventListener('click', () => { sheet.hidden = true; toast('Nothing was changed'); });
