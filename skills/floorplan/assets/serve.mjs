@@ -213,6 +213,8 @@ function checkPassword(user, password) {
   const got = crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), want.length, { N: Number(N), r: Number(r), p: Number(p), maxmem: 256 << 20 });
   return crypto.timingSafeEqual(got, want);
 }
+// the file keeps a hash of each session id, so reading it doesn't let anyone sign in
+const sessionKey = (id) => crypto.createHash('sha256').update(id).digest('hex');
 let sessions = {};
 try { sessions = readJson(SESSIONS); } catch {}
 const saveSessions = () => { try { fs.mkdirSync(path.dirname(SESSIONS), { recursive: true }); fs.writeFileSync(SESSIONS, JSON.stringify(sessions), { mode: 0o600 }); } catch {} };
@@ -220,10 +222,10 @@ function whoIs(req) {
   const list = accounts();
   if (!list) return { open: true };
   const id = /(?:^|;\s*)fp_session=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
-  const sess = id && sessions[id];
+  const sess = id && sessions[sessionKey(id)];
   if (!sess || sess.until < Date.now()) return null;
   const user = list.find((u) => u.login === sess.login);
-  return user ? { login: user.login, role: user.role === 'manager' ? 'manager' : 'developer', id } : null;
+  return user ? { login: user.login, role: user.role === 'manager' ? 'manager' : 'developer', id: sessionKey(id) } : null;
 }
 const SIGNIN = (failed) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Floorplan</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:15px/1.5 -apple-system,system-ui,sans-serif}
@@ -244,7 +246,7 @@ function signIn(req, res) {
     if (!ok) return setTimeout(() => { res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(SIGNIN(true)); }, 1000);
     const id = crypto.randomBytes(32).toString('hex');
     for (const [k, v] of Object.entries(sessions)) if (v.until < Date.now()) delete sessions[k];
-    sessions[id] = { login: user.login, until: Date.now() + 30 * 864e5 };
+    sessions[sessionKey(id)] = { login: user.login, until: Date.now() + 30 * 864e5 };
     saveSessions();
     res.writeHead(303, { Location: '/', 'Set-Cookie': `fp_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 86400}` });
     res.end();
@@ -1290,6 +1292,9 @@ const server = http.createServer((req, res) => {
   let file;
   try { file = path.join(here, decodeURIComponent(url.pathname)); } catch { res.writeHead(400); return res.end('bad address'); }
   // inside this folder only: a neighbour like ../floorplan-old/ also starts with this folder's path
+  // never the server's own state (.cache: token, sessions), dotfiles or the accounts, and nothing before sign-in
+  const rel = path.relative(here, file);
+  if (!user || rel.split(path.sep).some((seg) => seg.startsWith('.')) || rel === 'accounts.json') { res.writeHead(404); return res.end('not found'); }
   if (!file.startsWith(here + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);

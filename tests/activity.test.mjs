@@ -172,6 +172,7 @@ test('with accounts the map asks to sign in, and a manager can read but not chan
     assert.match(home, /Sign in to the map/);
     assert.doesNotMatch(home, /FLOORPLAN_SERVER/, 'no API token before sign-in');
     assert.equal((await fetch(s.base + '/api/activity', { headers: { 'x-floorplan-token': 'x' } })).status, 401);
+    for (const f of ['/.cache/sessions.json', '/.cache/server.json', '/accounts.json', '/graph.json']) assert.equal((await fetch(s.base + f)).status, 404, `${f} before sign-in`);
     const login = (l, p) => fetch(s.base + '/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ login: l, password: p }) });
     assert.equal((await login('boss', 'wrong')).status, 401);
     const ok = await login('boss', 'boss-pass-1');
@@ -182,6 +183,8 @@ test('with accounts the map asks to sign in, and a manager can read but not chan
     if (!/FLOORPLAN_SERVER=/.test(page)) throw new Error('cookie ' + cookie + ' page: ' + page.slice(0, 300));
     const S = JSON.parse(/window\.FLOORPLAN_SERVER=(\{.*?\});/.exec(page)[1]);
     assert.equal(S.role, 'manager'); assert.equal(S.login, 'boss');
+    for (const f of ['/.cache/sessions.json', '/.cache/server.json', '/accounts.json']) assert.equal((await fetch(s.base + f, { headers: { cookie } })).status, 404, `${f} even signed in`);
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'floorplan', '.cache', 'sessions.json'), 'utf8'), new RegExp(cookie.split('=')[1]), 'only hashes of session ids on disk');
     const h = { cookie, 'x-floorplan-token': S.token, 'content-type': 'application/json' };
     assert.equal((await fetch(s.base + '/api/activity?period=week', { headers: h })).status, 200, 'Team works for a manager');
     assert.equal((await fetch(s.base + '/api/agent', { method: 'POST', headers: h, body: '{}' })).status, 403);
