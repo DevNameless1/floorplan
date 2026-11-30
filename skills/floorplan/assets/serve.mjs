@@ -259,6 +259,90 @@ async function readActivity(days, limit = 2000) {
   commits.sort((a, b) => (a.at < b.at ? 1 : -1));
   return { commits: commits.slice(0, limit), all: commits, total: commits.length, skipped };
 }
+// ---------- keeping the map current: what changed since it was built, and the update itself ----------
+const runProc = (cmd, args, cwd, timeout) => new Promise((done) => {
+  const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes` } });
+  let out = '', err = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { err += d; });
+  child.on('error', (e) => done({ code: -1, out, err: e.message }));
+  child.on('close', (code) => done({ code, out, err }));
+});
+async function mapStatus() {
+  await fetchRepos(false);
+  const changed = [];
+  for (const r of G.meta?.repos || []) {
+    const cwd = path.join(root, r.path);
+    if (!fs.existsSync(path.join(cwd, '.git'))) continue;
+    const head = (await gitOut(cwd, ['rev-parse', 'HEAD']) || '').trim();
+    const behind = Number((await gitOut(cwd, ['rev-list', '--count', 'HEAD..@{u}']) || '0').trim()) || 0;
+    const moved = !!(r.head && head && head !== r.head);
+    if (moved || behind) changed.push({ repo: r.path, moved, behind });
+  }
+  return { changed, builtAt: G.meta?.generatedAt || null, updating, log: updateLog.slice(-8) };
+}
+const DESCRIBE_TEXT = (keys, guide, audience) => `Update the descriptions of this codebase map. Worksheets are in floorplan/.cache/worksheets/<key>.md, and each has a
+skeleton to fill in floorplan/descriptions/<key>.json. Keys: ${keys.join(', ')}.
+First read the writing guide at ${guide}. Audience: ${audience}. Give every empty entry a short human name and a
+one-line description of what it does today. Where an entry has a "review" field, check it against the code, fix the
+text, then delete the field. Keep every key, keep the JSON valid, and edit nothing but those JSON files. Read source
+files only when the worksheet's digest isn't enough. Never put secret values in text. When done, reply with one
+line: how many entries you filled.`;
+let updating = false, updateLog = [];
+// runs to the end even if the tab that started it closes; a reopened tab follows it through /api/map-status
+async function updateMap(res, reply) {
+  if (updating) { reply('failure', { code: 'busy', message: 'The map is already being updated.' }); return res.end(); }
+  updating = true; updateLog = [];
+  const send = (ev, data) => { if (ev === 'progress') updateLog.push(data.text); reply(ev, data); };
+  let dir;
+  try { dir = readJson(path.join(here, '.cache', 'skill.json')).dir; } catch {}
+  const script = (name, ...args) => runProc(process.execPath, [path.join(dir, 'scripts', name), root, ...args], root, 600e3);
+  try {
+    if (!dir || !fs.existsSync(path.join(dir, 'scripts', 'refresh.mjs'))) throw new Error('This map’s server can’t find the Floorplan scripts. Ask Claude Code to update the floorplan once, then try again.');
+    const pulled = [], skipped = [];
+    for (const c of (await mapStatus()).changed.filter((x) => x.behind)) {
+      const cwd = path.join(root, c.repo);
+      if ((await gitOut(cwd, ['status', '--porcelain', '--untracked-files=no']) || '').trim()) { skipped.push({ repo: c.repo, why: 'has unsaved edits' }); continue; }
+      send('progress', { text: `Getting the new code: ${c.repo}` });
+      const p = await runProc('git', ['pull', '--ff-only', '--quiet'], cwd, 120e3);
+      if (p.code === 0) pulled.push(c.repo); else skipped.push({ repo: c.repo, why: 'its branch went its own way' });
+    }
+    send('progress', { text: 'Redrawing the map' });
+    const ref = await script('refresh.mjs');
+    if (ref.code !== 0) throw new Error(`Redrawing the map failed:\n${(ref.out + ref.err).slice(-1500)}`);
+    send('progress', { text: 'Finding what needs a description' });
+    const desc = await script('describe.mjs');
+    const keys = [...desc.out.matchAll(/^(\S+)\s+\d+\s+\d+\s+[\d.]+k?\s+\S/gm)].map((m) => m[1]).filter((k) => k !== 'key');
+    let described = 0;
+    if (keys.length && engine === 'claude' && cli) {
+      send('progress', { text: `Writing descriptions for ${keys.length === 1 ? 'one part' : `${keys.length} parts`} of the code (a few minutes)` });
+      const descDir = path.join(here, 'descriptions');
+      const audience = G.meta?.audience === 'developers' ? 'developers' : 'everyone: plain language for a non-technical owner';
+      // only the descriptions may change: an absolute Edit rule, nothing else writable, no project settings
+      const args = [...cli.args, '-p', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+        '--permission-mode', 'dontAsk', '--tools', 'Read,Grep,Glob,Edit,Write', '--allowedTools', 'Read', 'Grep', 'Glob', `Edit(/${descDir.split(path.sep).join('/')}/**)`,
+        '--setting-sources', 'user', ...(res.pick?.model || model ? ['--model', res.pick?.model || model] : [])];
+      const a = await new Promise((done) => {
+        const child = spawn(cli.cmd, args, { cwd: root, env: cliEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: 30 * 60e3 });
+        child.stdin.end(DESCRIBE_TEXT(keys, path.join(dir, 'references', 'writing-descriptions.md'), audience));
+        let buf = '';
+        child.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); try { const ev = JSON.parse(line); if (ev.type === 'assistant') for (const c of ev.message?.content || []) if (c.type === 'tool_use') send('progress', { text: describeTool(c.name, c.input) }); } catch {} } });
+        child.on('error', () => done(-1));
+        child.on('close', (code) => done(code));
+      });
+      if (a !== 0) throw new Error('Writing the descriptions stopped before it finished. Try again, or ask Claude Code to update the floorplan.');
+      described = keys.length;
+    }
+    send('progress', { text: 'Building the map' });
+    const b = await script('build.mjs');
+    if (b.code !== 0) throw new Error(`Building the map failed:\n${(b.out + b.err).slice(-1500)}`);
+    try { load(); } catch {} // so the next status check compares against the map just built
+    const left = /DESCRIPTIONS\s+files (\d+)\/(\d+) · routes (\d+)\/(\d+)/.exec(b.out);
+    send('answer', { pulled, skipped, described, missing: left ? (left[2] - left[1]) + (left[4] - left[3]) : 0 });
+  } catch (e) {
+    send('failure', { code: 'update_failed', message: String(e.message || e).slice(0, 2000) });
+  } finally { updating = false; res.end(); setTimeout(() => broadcast('reload'), 2500); }
+}
 const COMMITS_TEXT = `The person asks which commits belong to a Jira issue. Most commits here don't name the issue key, so judge by
 what each commit changed. From the candidates below, pick the ones that belong to this issue and say in one plain
 sentence each why it fits. Say clearly that this is your judgment, not a record. Put the files they touched on the
@@ -384,7 +468,8 @@ fs.watchFile(path.join(here, 'index.html'), { interval: 1000 }, (cur, prev) => {
   if (cur.mtimeMs === prev.mtimeMs) return;
   // build writes several files; wait for it to finish, and keep serving the old map if the new one is half-written
   clearTimeout(reloadTimer);
-  reloadTimer = setTimeout(() => { try { load(); broadcast('reload'); console.log('map rebuilt: reloaded open tabs'); } catch {} }, 800);
+  // during an update the map is rebuilt more than once: tabs reload once, at the end, so its progress stays on screen
+  reloadTimer = setTimeout(() => { try { load(); if (updating) return; broadcast('reload'); console.log('map rebuilt: reloaded open tabs'); } catch {} }, 800);
 });
 if (idleExit) setInterval(() => { if (!tabs.size && !running.size && Date.now() - lastTab > idleExit) process.exit(0); }, 60000).unref();
 const flowsFile = path.join(here, 'custom-flows.json');
@@ -1016,6 +1101,15 @@ const server = http.createServer((req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/status') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ tabs: tabs.size, pid: process.pid, hash: selfHash, root, editor })); }
     if (req.method === 'GET' && url.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ cli: !!cli, engine, want, version, path: cli?.path || null })); }
+    if (req.method === 'GET' && url.pathname === '/api/map-status') {
+      return mapStatus().then((st) => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(st)); })
+        .catch((e) => { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: e.message })); });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/update-map') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+      return updateMap(res, send);
+    }
     if (req.method === 'GET' && url.pathname === '/api/activity') {
       const period = PERIODS[url.searchParams.get('period')] ? url.searchParams.get('period') : 'week';
       return fetchRepos(url.searchParams.get('refresh') === '1').then(() => readActivity(PERIODS[period])).then(({ commits, all, total, skipped }) => {

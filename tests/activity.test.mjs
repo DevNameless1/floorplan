@@ -134,3 +134,26 @@ test('a map of one repo at the root gives paths without ./', async () => {
     assert.ok(files.includes('src/app.js') && !files.some((f) => f.startsWith('./')), files.join(', '));
   } finally { cleanup(one); }
 });
+
+test('the map tells when code moved since it was built, and Update pulls, redraws and has the agent describe only the descriptions', async () => {
+  const s = await serve();
+  assert.deepEqual((await get(s, '/api/map-status')).changed, []);
+  commit('shop-api', 'routes/orders.js', 'feat: cancel orders', 'Ann', 'ann@x.io');
+  fs.writeFileSync(path.join(root, 'shop-api', 'routes', 'cancel.js'), 'export const cancel = () => 1;\n');
+  commit('shop-api', 'routes/cancel.js', 'feat: cancel route', 'Ann', 'ann@x.io');
+  const st = await get(s, '/api/map-status');
+  assert.deepEqual(st.changed.map((c) => [c.repo, c.moved]), [['shop-api', true]]);
+  const r = await fetch(s.base + '/api/update-map', { method: 'POST', headers: { 'x-floorplan-token': s.token } });
+  const events = (await r.text()).split('\n\n').filter(Boolean).map((b) => ({ event: /^event: (\w+)/.exec(b)[1], data: JSON.parse(/^data: (.*)$/m.exec(b)[1]) }));
+  const failure = events.find((e) => e.event === 'failure');
+  assert.equal((await get(s, '/api/map-status')).updating, false);
+  assert.equal(failure, undefined, failure?.data.message);
+  assert.ok(events.some((e) => e.event === 'progress' && /Writing descriptions/.test(e.data.text)));
+  const graph = JSON.parse(fs.readFileSync(path.join(root, 'floorplan', 'graph.json'), 'utf8'));
+  assert.ok(graph.files.some((f) => f.p === 'shop-api/routes/cancel.js'), 'the new file is on the map');
+  const agent = s.calls().at(-1).args;
+  const allowed = agent.slice(agent.indexOf('--allowedTools') + 1);
+  assert.ok(allowed.some((a) => /^Edit\(\/\/.*\/floorplan\/descriptions\/\*\*\)$/.test(a)), allowed.join(' '));
+  assert.ok(!allowed.some((a) => a === 'Edit' || a === 'Write' || a.startsWith('Bash')));
+  assert.equal((await get(s, '/api/map-status')).changed.length, 0, 'after the update nothing is pending');
+});
