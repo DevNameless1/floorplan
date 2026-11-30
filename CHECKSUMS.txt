@@ -20,7 +20,7 @@ f8cce314344a2661c6ef19a1c029b77ec8afbdefb13e32466440457ee705665a  skills/floorpl
 c41b2ce2e0038cab208579eaeb541223d8175fade09ed360ba53a4c49956a9c3  skills/floorplan/assets/ui/10-glossary.js
 ad46bc7f0bfce93cb38df52ba2ef0b3cf40b5b009d19780b5b3165c1bc7397f1  skills/floorplan/assets/ui/20-health.js
 527e2f3a4b745f0d33cbfac0ba4a6c587f2eee2bcd4552b5dcb18db005a1d133  skills/floorplan/assets/ui/25-recent.js
-c4917df1d130c2dc7bcdb153a5e95005dc0eb1946849841125eee83a54c26cef  skills/floorplan/assets/ui/27-jira.js
+3fdcb5fc9141d69e05653a95fe1e3ec62ab37d31b73ad9c3965a58d14d012e1a  skills/floorplan/assets/ui/27-jira.js
 af15aed766f9a0d7f8d87bae57e98321b280d16ba8014fb9d514a5e981066b23  skills/floorplan/assets/ui/28-team.js
 0585bf6780b56c2d6e15e7556aa00742a01d3d23e988c673750421882ae1e005  skills/floorplan/assets/ui/29-update.js
 2929df952f6b63d24428545cf53ca6adab2c350d7eadf0505d9b93012caff58a  skills/floorplan/assets/ui/30-screens.js

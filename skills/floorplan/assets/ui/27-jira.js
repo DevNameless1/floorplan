@@ -61,20 +61,25 @@
     el.querySelectorAll('[data-jira-url]').forEach((x) => x.addEventListener('click', (e) => { e.preventDefault(); SC.openWindow(x.dataset.jiraUrl); }));
   };
   // every issue, with a search and a status filter; the overview keeps to the ones tied to code
-  let q = '', st = 'all';
+  let q = '', st = 'all', who = '';
+  // people by how many issues they hold, most first; "-" is nobody
+  const PEOPLE = [...issues.reduce((m, i) => m.set(i.assignee || '-', (m.get(i.assignee || '-') || 0) + 1), new Map())]
+    .sort((a, b) => (a[0] === '-') - (b[0] === '-') || b[1] - a[1] || a[0].localeCompare(b[0]));
   const STATES = [['all', 'All'], ['new', 'To do'], ['indeterminate', 'In progress'], ['done', 'Done']];
   const rows = () => {
-    const m = issues.filter((i) => (st === 'all' || i.cat === st) && (!q || `${i.key} ${i.summary} ${i.assignee}`.toLowerCase().includes(q)));
+    const m = issues.filter((i) => (st === 'all' || i.cat === st) && (!who || (i.assignee || '-') === who) && (!q || `${i.key} ${i.summary} ${i.assignee}`.toLowerCase().includes(q)));
     return m.length ? m.map(row).join('') : '<div class="jr-m">No issues match.</div>';
   };
   const list = () => `<div class="sec"><h3>Jira <span class="c">${issues.length}</span></h3>
     <input class="jr-q" type="search" placeholder="Search by key, title or person" value="${h(q)}" aria-label="Search Jira issues">
+    <select class="jr-q jr-who" aria-label="Assignee"><option value="">Everyone</option>${PEOPLE.map(([n, c]) => `<option value="${h(n)}"${n === who ? ' selected' : ''}>${n === '-' ? 'Unassigned' : h(n)} (${c})</option>`).join('')}</select>
     <div class="jr-f">${STATES.map(([k, l]) => `<button class="btn soft${st === k ? ' on' : ''}" data-st="${k}">${l} ${k === 'all' ? issues.length : issues.filter((i) => i.cat === k).length}</button>`).join('')}</div>
     <div class="jr-list" style="margin-top:10px">${rows()}</div></div>`;
   const bindList = (el) => {
     bind(el);
     const out = el.querySelector('.jr-list');
     const redraw = () => { out.innerHTML = rows(); bind(out); };
+    el.querySelector('.jr-who')?.addEventListener('change', (e) => { who = e.target.value; redraw(); });
     el.querySelector('.jr-q')?.addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); redraw(); });
     el.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => {
       st = b.dataset.st;
