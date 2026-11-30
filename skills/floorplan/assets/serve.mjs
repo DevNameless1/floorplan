@@ -242,6 +242,18 @@ function readActivity(days, limit = 2000) {
   }
   return commits.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
 }
+const COMMITS_TEXT = `The person asks which commits belong to a Jira issue. Most commits here don't name the issue key, so judge by
+what each commit changed. From the candidates below, pick the ones that belong to this issue and say in one plain
+sentence each why it fits. Say clearly that this is your judgment, not a record. Put the files they touched on the
+board as cards. If nothing fits, say so. Write for a manager who isn't a developer: say what was done for the
+issue, by whom and when, in plain words; leave out hashes and code terms. Answer in the language of the issue.`;
+function commitsQuestion(issue = {}) {
+  const f = (k) => String(issue[k] || '').slice(0, 500);
+  const head = `Jira issue ${f('key')}: ${f('summary')}\nStatus: ${f('status') || '?'} · Assignee: ${f('assignee') || 'nobody'}\n\nCandidate commits from the last 60 days (short hash · date · author · repo · subject · files):\n`;
+  let lines = readActivity(60, 400).map((c) => `${c.hash.slice(0, 7)} · ${c.at.slice(0, 10)} · ${c.name} · ${c.repo} · ${c.subject} · ${c.files.slice(0, 8).join(', ')}`);
+  while (lines.length && head.length + lines.join('\n').length > 59000) lines = lines.slice(0, Math.floor(lines.length * 0.9));
+  return head + (lines.join('\n') || '(no commits in the last 60 days)');
+}
 function people(commits) {
   const by = new Map();
   for (const c of commits) {
@@ -266,6 +278,7 @@ function load() {
   // plan. Codex reads its schema from a file.
   MODES = {
     ask: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json') },
+    commits: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${COMMITS_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000 },
     flow: { instructions: core.floorplanFlowInstructions(G, 'cli'), schema: core.FLOORPLAN_FLOW_SCHEMA, file: path.join(here, '.cache', 'flow-schema.json') },
     // a code map: a change to the code is proposed first (read-only), then made once the person approves it
     ...(!G.meta?.blueprint && engine === 'claude' ? {
@@ -679,6 +692,7 @@ function ask(req, res, body) {
   const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
   if (!cli) { send('failure', { code: 'cli_missing', message: `${ENGINES[want].name} not found.` }); return res.end(); }
   res.pick = pickFrom(body);
+  if (body.mode === 'commits') body = { ...body, question: commitsQuestion(body.issue), session: undefined };
   if (body.mode === 'change') return changePlan(res, send, body);
   if (body.mode === 'apply') return applyCode(res, send, body);
   if (body.mode === 'council') return council(res, send, body);

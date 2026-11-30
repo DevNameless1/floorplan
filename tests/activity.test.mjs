@@ -77,8 +77,8 @@ test('Find commits hands the agent the issue and the candidate commits, trimmed 
   let input = s.calls().at(-1).input;
   assert.match(input, /URB-12/); assert.match(input, /Refunds/);
   assert.match(input, /add refunds/); assert.match(input, /Возврат \| fix/);
-  await ask(s, { mode: 'commits', issue: { key: 'URB-12', summary: 'x'.repeat(100000) } });
+  await ask(s, { mode: 'commits', issue: { key: 'URB-12', summary: 'x'.repeat(50000) } });
   input = s.calls().at(-1).input;
-  assert.ok(input.length <= 60500, `input is ${input.length} characters`);
+  assert.ok(input.length <= 60500 && !input.includes('x'.repeat(501)), `input is ${input.length} characters`);
   assert.match(input, /URB-12/);
 });
