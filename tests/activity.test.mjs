@@ -154,6 +154,8 @@ test('the map tells when code moved since it was built, and Update pulls, redraw
   const agent = s.calls().at(-1).args;
   const allowed = agent.slice(agent.indexOf('--allowedTools') + 1);
   assert.ok(allowed.some((a) => /^Edit\(\/\/.*\/floorplan\/descriptions\/\*\*\)$/.test(a)), allowed.join(' '));
-  assert.ok(!allowed.some((a) => a === 'Edit' || a === 'Write' || a.startsWith('Bash')));
+  assert.ok(!allowed.some((a) => ['Edit', 'Write', 'Read', 'Grep', 'Glob'].includes(a) || a.startsWith('Bash')), 'no unscoped tool');
+  assert.ok(allowed.includes('Read(./**)'));
+  assert.ok(agent.includes('Read(floorplan/.cache/server.json)'), 'the server token stays out of reach');
   assert.equal((await get(s, '/api/map-status')).changed.length, 0, 'after the update nothing is pending');
 });

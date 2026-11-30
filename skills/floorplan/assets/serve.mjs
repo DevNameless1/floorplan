@@ -317,14 +317,18 @@ async function updateMap(res, reply) {
     if (keys.length && engine === 'claude' && cli) {
       send('progress', { text: `Writing descriptions for ${keys.length === 1 ? 'one part' : `${keys.length} parts`} of the code (a few minutes)` });
       const descDir = path.join(here, 'descriptions');
+      const guide = path.join(dir, 'references', 'writing-descriptions.md');
       const audience = G.meta?.audience === 'developers' ? 'developers' : 'everyone: plain language for a non-technical owner';
       // only the descriptions may change: an absolute Edit rule, nothing else writable, no project settings
       const args = [...cli.args, '-p', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-        '--permission-mode', 'dontAsk', '--tools', 'Read,Grep,Glob,Edit,Write', '--allowedTools', 'Read', 'Grep', 'Glob', `Edit(/${descDir.split(path.sep).join('/')}/**)`,
+        '--permission-mode', 'dontAsk', '--tools', 'Read,Grep,Glob,Edit',
+        // reads stay in the project (Read rules cover Grep and Glob) plus the writing guide; never the server's token or env files
+        '--allowedTools', 'Read(./**)', `Read(/${guide.split(path.sep).join('/')})`, `Edit(/${descDir.split(path.sep).join('/')}/**)`,
+        '--disallowedTools', 'Read(floorplan/.cache/server.json)', 'Read(floorplan/serve.mjs)', 'Read(floorplan/index.html)', 'Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)',
         '--setting-sources', 'user', ...(res.pick?.model || model ? ['--model', res.pick?.model || model] : [])];
       const a = await new Promise((done) => {
         const child = spawn(cli.cmd, args, { cwd: root, env: cliEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, timeout: 30 * 60e3 });
-        child.stdin.end(DESCRIBE_TEXT(keys, path.join(dir, 'references', 'writing-descriptions.md'), audience));
+        child.stdin.end(DESCRIBE_TEXT(keys, guide, audience));
         let buf = '';
         child.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); try { const ev = JSON.parse(line); if (ev.type === 'assistant') for (const c of ev.message?.content || []) if (c.type === 'tool_use') send('progress', { text: describeTool(c.name, c.input) }); } catch {} } });
         child.on('error', () => done(-1));
