@@ -358,6 +358,20 @@ async function updateMap(res, reply) {
   const script = (name, ...args) => runProc(process.execPath, [path.join(dir, 'scripts', name), root, ...args], root, 600e3);
   try {
     if (!dir || !fs.existsSync(path.join(dir, 'scripts', 'refresh.mjs'))) throw new Error('This map’s server can’t find the Floorplan scripts. Ask Claude Code to update the floorplan once, then try again.');
+    // installed as a Claude Code plugin (…/plugins/cache/<marketplace>/<plugin>/<version>/skills/floorplan): update it first
+    const installed = /[\\/]plugins[\\/]cache[\\/]([^\\/]+)[\\/]([^\\/]+)[\\/]([^\\/]+)[\\/]skills[\\/]floorplan$/.exec(dir);
+    if (installed && engine === 'claude' && cli) {
+      const [, market, plugin, version] = installed;
+      send('progress', { text: 'Checking for a newer Floorplan' });
+      await runProc(cli.cmd, [...cli.args, 'plugin', 'marketplace', 'update', market], root, 120e3);
+      await runProc(cli.cmd, [...cli.args, 'plugin', 'update', `${plugin}@${market}`], root, 180e3);
+      const num = (v) => v.split('.').map(Number);
+      const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+      const versions = path.resolve(dir, '..', '..', '..');
+      let best = version;
+      for (const v of fs.readdirSync(versions)) if (/^\d+(\.\d+)*$/.test(v) && newer(v, best) && fs.existsSync(path.join(versions, v, 'skills', 'floorplan', 'scripts', 'build.mjs'))) best = v;
+      if (best !== version) { dir = path.join(versions, best, 'skills', 'floorplan'); send('progress', { text: `Floorplan updated to ${best}` }); }
+    }
     const pulled = [], skipped = [];
     for (const c of (await mapStatus()).changed.filter((x) => x.behind)) {
       const cwd = path.join(root, c.repo);
@@ -404,7 +418,14 @@ async function updateMap(res, reply) {
     send('answer', { pulled, skipped, described, missing: left ? (left[2] - left[1]) + (left[4] - left[3]) : 0 });
   } catch (e) {
     send('failure', { code: 'update_failed', message: String(e.message || e).slice(0, 2000) });
-  } finally { updating = false; res.end(); setTimeout(() => broadcast('reload'), 2500); }
+  } finally {
+    updating = false; res.end();
+    // a newer Floorplan brought a newer server: open.mjs restarts it on this port, and open tabs reconnect and reload
+    let fresh = selfHash;
+    try { fresh = crypto.createHash('sha1').update(fs.readFileSync(path.join(here, 'serve.mjs'))).digest('hex').slice(0, 12); } catch {}
+    if (fresh !== selfHash && dir && fs.existsSync(path.join(dir, 'scripts', 'open.mjs'))) spawn(process.execPath, [path.join(dir, 'scripts', 'open.mjs'), root, '--no-open'], { cwd: root, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    else setTimeout(() => broadcast('reload'), 2500);
+  }
 }
 const COMMITS_TEXT = `The person asks which commits belong to a Jira issue. Most commits here don't name the issue key, so judge by
 what each commit changed. From the candidates below, pick the ones that belong to this issue and say in one plain

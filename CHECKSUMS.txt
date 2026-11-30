@@ -1,11 +1,11 @@
-# Floorplan 0.11.0: SHA-256 of every file the plugin runs from.
+# Floorplan 0.11.1: SHA-256 of every file the plugin runs from.
 # Check an installed copy: clone this release, then run node tools/checksums.mjs --check <installed folder>.
 43adc6c187150c4b0a4841f0e7448381401be93ee65e2d212be4e7eeb67bb3e4  .agents/plugins/marketplace.json
 fdce61be9c420fd16b8cbbff629baa37e8d1096094b3e90bc5ecc0fe1ffc3a78  .claude-plugin/icon.png
 98cd297588a52fc7715d29ad10636f3224ee7a99bfbb94230315493dabc7147c  .claude-plugin/marketplace.json
-e6e1e0aa1504bc0717126faa366c576295a75b52811d44dc7822b997007f796e  .claude-plugin/plugin.json
+aaea04344dc12242eec8904243e123af15b25ea6c8d5b083082497aadfed1735  .claude-plugin/plugin.json
 7bdb74d57875b25ca9dcd367f79f92b9089f5f4b873bffec898cc6c3f0a84a68  .codex-plugin/icon.png
-a15f53af287681bf9123304a105badc0982fdf754c918433e2ee7191ff5d4141  .codex-plugin/plugin.json
+2e5f2e4b432c30e165b528135153bc4e68b395646be77ae2263f4e6c9980cea8  .codex-plugin/plugin.json
 e1cdfc2a2f1ae41796c8eae54eed099f95d09d25f2ec521742d3ab7a8aba1337  package.json
 da561276c77a5fd00add80de0293a68b51105f57b56d617ccf0ee54dd6996571  skills/floorplan/SKILL.md
 4dde86cace299094c246604badb73b605a10f47e01a72cc6746680788a7e20f9  skills/floorplan/agents/openai.yaml
@@ -14,7 +14,7 @@ da561276c77a5fd00add80de0293a68b51105f57b56d617ccf0ee54dd6996571  skills/floorpl
 308b79d1680314b80350eaae04b8ad0c655bfb7a1fa2a2ef64b79e286469cc9b  skills/floorplan/assets/logo.png
 0c005d140da6182e3dd61034ffef726f2437fd634a010231947926d0622d4750  skills/floorplan/assets/page-safety.mjs
 b5d2deedec0ce45fd86e7618370d2a090780883cb63a98c9e08edc81b02937ed  skills/floorplan/assets/query-cli.mjs
-645cf0c852bf30bd0fe7c66318be8a627a9f09d6c0ed103468767d06e14d7607  skills/floorplan/assets/serve.mjs
+a689f41b9cf39994c77771fd41cf8fd9b455fea9c33ebc947eb77c046809db30  skills/floorplan/assets/serve.mjs
 9fb61d68fec54c44ff185c3ba4af4a85c1e54dd90d77ef7bc54c82f0a3c47215  skills/floorplan/assets/ui/05-theme.js
 f8cce314344a2661c6ef19a1c029b77ec8afbdefb13e32466440457ee705665a  skills/floorplan/assets/ui/06-blueprint.js
 c41b2ce2e0038cab208579eaeb541223d8175fade09ed360ba53a4c49956a9c3  skills/floorplan/assets/ui/10-glossary.js

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.1 (2026-11-30)
+
+- **Update floorplan updates Floorplan too:** when the map runs from an installed Claude Code plugin, Update first gets the newest version from its marketplace, redraws the map with it, and restarts the map's server if the server changed.
+- **The header folds into a More menu** when its buttons don't fit on one row; Update floorplan always lives there.
+- **Optional sign-in with manager and developer roles**, Team activity from git, Find commits for a Jira issue, and the model and effort picker in Agent settings.
+
 ## 0.11.0 (2026-11-16)
 
 - **Serverless Framework endpoints are on the map:** a backend whose endpoints are declared in `serverless.yml` rather than in code showed none, so the website's requests to it weren't connected and Health skipped its sign-in check. Endpoints now come from each function's `http` and `httpApi` events (`path` and `method`, `any` and `*`, and the short `http: GET /orders` form) in `serverless.yml`, `serverless-*.yml` and `serverless_*.yml`, including function lists split across files included with `${file(./functions.yml)}`. Each endpoint sits in the file its `handler:` names (`src/orders.create` is `create` in `src/orders.ts`), followed through a file that re-exports it, or into another file's function when the handler only passes the request on to it (`(event) => withEvent(event, options, orders.create)`). Health counts an `authorizer`, `private: true` (an API key) or a sign-in check handed to the wrapper as protecting an endpoint, and still reads the handler for a check of its own. CloudFormation tags (`!Ref`, `!GetAtt`, `!Sub`), `${opt:…}` and `${self:…}` variables and anchors are read without trouble, and the scan summary lists schedules, queues, streams and other background functions for a worker node. Sample configs in test folders add no endpoints. Reported and fixed by @ShehanEk in #131 and #132.

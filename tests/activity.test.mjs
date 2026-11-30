@@ -200,3 +200,20 @@ test('with accounts the map asks to sign in, and a manager can read but not chan
     assert.match(await (await fetch(s.base + '/', { headers: { cookie } })).text(), /Sign in to the map/, 'signed out');
   } finally { fs.rmSync(acc, { force: true }); }
 });
+
+test('Update first updates Floorplan itself when it runs from the plugin cache, then works with the newest version', async () => {
+  const cache = fs.mkdtempSync(path.join(root, 'plugins-'));
+  const at = (v) => path.join(cache, 'plugins', 'cache', 'fpmk', 'floorplan', v, 'skills');
+  for (const v of ['0.9.0', '0.10.0']) { fs.mkdirSync(at(v), { recursive: true }); fs.symlinkSync(path.join(REPO, 'skills', 'floorplan'), path.join(at(v), 'floorplan')); }
+  const skillJson = path.join(root, 'floorplan', '.cache', 'skill.json');
+  const s = await serve();
+  fs.writeFileSync(skillJson, JSON.stringify({ dir: path.join(at('0.9.0'), 'floorplan') }));
+  const r = await fetch(s.base + '/api/update-map', { method: 'POST', headers: { 'x-floorplan-token': s.token } });
+  const text = await r.text();
+  assert.doesNotMatch(text, /event: failure/, text.slice(0, 500));
+  const cmds = s.calls().map((c) => c.args.join(' '));
+  assert.ok(cmds.includes('plugin marketplace update fpmk'), cmds.join('\n'));
+  assert.ok(cmds.includes('plugin update floorplan@fpmk'), cmds.join('\n'));
+  assert.match(text, /Floorplan updated to 0\.10\.0/, 'picks the newest version by number, not by name');
+  fs.rmSync(cache, { recursive: true, force: true });
+});
