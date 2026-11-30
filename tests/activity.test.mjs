@@ -5,17 +5,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { REPO, shopApp, run, cleanup } from './helpers.mjs';
+import { REPO, shopApp, makeProject, run, cleanup } from './helpers.mjs';
 
 const FAKE = path.join(REPO, 'tests', 'fixtures', 'fake-cli');
 let root;
 const servers = [];
 
-async function serve(env = {}) {
-  const log = path.join(root, `fake-${servers.length}.log`);
+async function serve(env = {}, at = root) {
+  const log = path.join(at, `fake-${servers.length}.log`);
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const server = spawn(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--port', String(port), '--no-open'], {
-    cwd: root, env: { ...process.env, FLOORPLAN_NO_PROMPTS: '1', FLOORPLAN_ENGINE: '', FAKE_LOG: log, FLOORPLAN_CLAUDE: path.join(FAKE, 'fake-claude.mjs'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+  const server = spawn(process.execPath, [path.join(at, 'floorplan', 'serve.mjs'), '--port', String(port), '--no-open'], {
+    cwd: at, env: { ...process.env, FLOORPLAN_NO_PROMPTS: '1', FLOORPLAN_ENGINE: '', FAKE_LOG: log, FLOORPLAN_CLAUDE: path.join(FAKE, 'fake-claude.mjs'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   servers.push(server);
   const base = await new Promise((resolve, reject) => {
@@ -34,8 +34,8 @@ async function ask(s, body) {
   return r.text();
 }
 
-function commit(repo, file, msg, name, email, when) {
-  const cwd = path.join(root, repo);
+function commit(repo, file, msg, name, email, when, at = root) {
+  const cwd = path.join(at, repo);
   fs.appendFileSync(path.join(cwd, file), `\n// ${msg}\n`);
   execFileSync('git', ['add', '-A'], { cwd });
   const env = { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email, ...(when ? { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } : {}) };
@@ -97,4 +97,40 @@ test('people.mailmap next to the map joins one person’s different emails acros
     const month = await get(s, '/api/activity?period=month');
     assert.deepEqual(month.people, [{ email: 'ann@x.io', name: 'Ann Lee', count: 3 }]);
   } finally { fs.rmSync(path.join(root, 'floorplan', 'people.mailmap')); }
+});
+
+test('a cherry-picked or rebased copy and a stash are not counted again', async () => {
+  const cwd = path.join(root, 'shop-api');
+  const git = (...a) => execFileSync('git', a, { cwd, stdio: 'pipe', env: { ...process.env, GIT_COMMITTER_NAME: 'C', GIT_COMMITTER_EMAIL: 'c@x.io' } });
+  const main = git('rev-parse', '--abbrev-ref', 'HEAD').toString().trim();
+  const refunds = git('log', '--format=%H', '--grep', 'URB-12').toString().trim();
+  git('checkout', '-q', '-b', 'backport', git('rev-list', '--max-parents=0', 'HEAD').toString().trim());
+  git('cherry-pick', refunds);
+  git('checkout', '-q', main);
+  fs.appendFileSync(path.join(cwd, 'server.js'), '\n// wip\n');
+  git('stash');
+  try {
+    const s = await serve();
+    const week = await get(s, '/api/activity?period=week');
+    assert.equal(week.commits.length, 2);
+  } finally { git('stash', 'drop'); git('branch', '-q', '-D', 'backport'); }
+});
+
+test('Find commits puts the commits that name the issue first', async () => {
+  const s = await serve();
+  await ask(s, { mode: 'commits', issue: { key: 'URB-12', summary: 'Refunds' } });
+  const list = s.calls().at(-1).input.split('Candidate commits')[1];
+  assert.ok(list.indexOf('add refunds') < list.indexOf('Возврат'), 'the commit naming URB-12 comes first');
+});
+
+test('a map of one repo at the root gives paths without ./', async () => {
+  const one = makeProject({ 'package.json': '{"name":"one"}', 'src/app.js': 'export const a = 1;\n' }, { repos: ['.'], arch: { project: { name: 'One', summary: 'One repo.' }, nodes: [{ id: 'app', label: 'App', kind: 'service', summary: 'The app.', paths: ['src', 'package.json'] }] } });
+  try {
+    commit('.', 'src/app.js', 'feat: first', 'Ann', 'ann@x.io', undefined, one);
+    run('scan.mjs', one); run('build.mjs', one, '--no-claude-md', '--agent', 'claude');
+    const s = await serve({}, one);
+    const week = await get(s, '/api/activity?period=week');
+    const files = week.commits.flatMap((c) => c.files);
+    assert.ok(files.includes('src/app.js') && !files.some((f) => f.startsWith('./')), files.join(', '));
+  } finally { cleanup(one); }
 });

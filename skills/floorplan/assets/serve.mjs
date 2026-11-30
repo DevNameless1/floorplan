@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 // written next to this file by the build: how data goes into the page, and the page's Content-Security-Policy
 import { scriptJson, withPolicy, editorTemplate } from './page-safety.mjs';
@@ -219,7 +219,7 @@ function fetchRepos(force) {
   if (fetching) return fetching;
   if (!force && Date.now() - fetchedAt < 5 * 60e3) return Promise.resolve();
   fetching = Promise.all(repoDirs().map((p) => new Promise((done) => {
-    const child = spawn('git', ['fetch', '--all', '--prune', '--quiet'], { cwd: path.join(root, p), stdio: 'ignore', timeout: 30e3, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const child = spawn('git', ['fetch', '--all', '--prune', '--quiet'], { cwd: path.join(root, p), stdio: 'ignore', timeout: 30e3, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes` } });
     child.on('error', () => done(p));
     child.on('close', (code) => done(code === 0 ? null : p));
   }))).then((failed) => { stale = failed.filter(Boolean); fetchedAt = Date.now(); fetching = null; });
@@ -227,32 +227,44 @@ function fetchRepos(force) {
 }
 // one person under several names or emails across all repos: git's mailmap format, kept next to the map
 const MAILMAP = path.join(here, 'people.mailmap');
-function readActivity(days, limit = 2000) {
-  const commits = [];
-  for (const repo of repoDirs()) {
-    let out = '';
-    try {
-      out = execFileSync('git', [...(fs.existsSync(MAILMAP) ? ['-c', `mailmap.file=${MAILMAP}`] : []), 'log', '--all', '--no-merges', `--since=${days}.days`, '--name-only', '--format=%x1e%H%x1f%aI%x1f%aN%x1f%aE%x1f%s'],
-        { cwd: path.join(root, repo), encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-    } catch { continue; }
+// reads every repo at once without blocking the server; returns { commits (newest first, capped), total, skipped }
+const gitOut = (cwd, args) => new Promise((done) => execFile('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, windowsHide: true }, (err, out) => done(err ? null : out)));
+async function readActivity(days, limit = 2000) {
+  const mailmap = fs.existsSync(MAILMAP) ? ['-c', `mailmap.file=${MAILMAP}`] : [];
+  const seen = new Set(), commits = [], skipped = [];
+  // branches and remotes, not --all: stashes and notes aren't anyone's work
+  const outs = await Promise.all(repoDirs().map((repo) => gitOut(path.join(root, repo), [...mailmap, '-c', 'core.quotePath=false', 'log', '--branches', '--remotes', '--no-merges', `--since=${days}.days`, '--name-only', '--format=%x1e%H%x1f%aI%x1f%aN%x1f%aE%x1f%s'])));
+  repoDirs().forEach((repo, i) => {
+    const out = outs[i];
+    if (out == null) { skipped.push(repo); return; }
+    const prefix = repo === '.' ? '' : `${repo}/`;
     for (const rec of out.split('\x1e').slice(1)) {
       const [head, ...rest] = rec.split('\n');
       const [hash, at, name, email, subject = ''] = head.split('\x1f');
-      commits.push({ repo, hash, at, name, email: email.toLowerCase(), subject, title: subject.replace(/^\w+(\([^)]*\))?!?:\s*/, ''),
-        keys: [...new Set(subject.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || [])], files: rest.filter(Boolean).map((f) => `${repo}/${f}`) });
+      // a rebased or cherry-picked copy keeps its author, author date and subject
+      const id = `${email.toLowerCase()}|${at}|${subject}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      commits.push({ repo, hash, at, name, email: email.toLowerCase(), subject, title: subject.replace(/^(?!wip\b)\w+(\([^)]*\))?!?:\s*/i, ''),
+        keys: [...new Set(subject.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || [])], files: rest.filter(Boolean).map((f) => prefix + f) });
     }
-  }
-  return commits.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
+  });
+  commits.sort((a, b) => (a.at < b.at ? 1 : -1));
+  return { commits: commits.slice(0, limit), all: commits, total: commits.length, skipped };
 }
 const COMMITS_TEXT = `The person asks which commits belong to a Jira issue. Most commits here don't name the issue key, so judge by
 what each commit changed. From the candidates below, pick the ones that belong to this issue and say in one plain
 sentence each why it fits. Say clearly that this is your judgment, not a record. Put the files they touched on the
 board as cards. If nothing fits, say so. Write for a manager who isn't a developer: say what was done for the
 issue, by whom and when, in plain words; leave out hashes and code terms. Answer in the language of the issue.`;
-function commitsQuestion(issue = {}) {
+async function commitsQuestion(issue = {}) {
   const f = (k) => String(issue[k] || '').slice(0, 500);
   const head = `Jira issue ${f('key')}: ${f('summary')}\nStatus: ${f('status') || '?'} · Assignee: ${f('assignee') || 'nobody'}\n\nCandidate commits from the last 60 days (short hash · date · author · repo · subject · files):\n`;
-  let lines = readActivity(60, 400).map((c) => `${c.hash.slice(0, 7)} · ${c.at.slice(0, 10)} · ${c.name} · ${c.repo} · ${c.subject} · ${c.files.slice(0, 8).join(', ')}`);
+  // the issue's own commits first, then the assignee's, then the newest: 400 newest alone can miss older work
+  const { all } = await readActivity(60);
+  const key = f('key'), who = f('assignee').toLowerCase();
+  const rank = (c) => (key && c.keys.includes(key) ? 0 : who && c.name.toLowerCase() === who ? 1 : 2);
+  let lines = all.map((c, i) => [rank(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 400).map(([, , c]) => c).map((c) => `${c.hash.slice(0, 7)} · ${c.at.slice(0, 10)} · ${c.name} · ${c.repo} · ${c.subject} · ${c.files.slice(0, 8).join(', ')}`);
   while (lines.length && head.length + lines.join('\n').length > 59000) lines = lines.slice(0, Math.floor(lines.length * 0.9));
   return head + (lines.join('\n') || '(no commits in the last 60 days)');
 }
@@ -262,9 +274,9 @@ commits below, explain in plain words: what got done for users and the business,
 (only on a side branch, or "WIP"). Leave out hashes, file names and code terms. Put the main parts that changed on
 the board as cards. Don't rank or judge people.`;
 const LANGS = { ru: 'Russian', uz: 'Uzbek', en: 'English' };
-function teamQuestion(period, lang) {
+async function teamQuestion(period, lang) {
   const days = PERIODS[period] || 7;
-  let lines = readActivity(days, 1500).map((c) => `${c.at.slice(0, 10)} · ${c.name} · ${c.repo} · ${c.subject}`);
+  let lines = (await readActivity(days, 1500)).commits.map((c) => `${c.at.slice(0, 10)} · ${c.name} · ${c.repo} · ${c.subject}`);
   while (lines.length && lines.join('\n').length > 58000) lines = lines.slice(0, Math.floor(lines.length * 0.9));
   return `What did the team do in the last ${days === 1 ? 'day' : `${days} days`}? Answer in ${LANGS[lang] || 'English'}.\n\nCommits (date · author · repo · subject):\n${lines.join('\n') || '(no commits)'}`;
 }
@@ -707,11 +719,17 @@ function ask(req, res, body) {
   const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
   if (!cli) { send('failure', { code: 'cli_missing', message: `${ENGINES[want].name} not found.` }); return res.end(); }
   res.pick = pickFrom(body);
-  if (body.mode === 'commits') body = { ...body, question: commitsQuestion(body.issue), session: undefined };
-  if (body.mode === 'team') body = { ...body, question: teamQuestion(body.period, body.lang), session: undefined };
+  if (body.mode === 'commits' || body.mode === 'team') {
+    const built = body.mode === 'commits' ? commitsQuestion(body.issue) : teamQuestion(body.period, body.lang);
+    return built.then((question) => answer(res, send, { ...body, question, session: undefined }))
+      .catch((e) => { send('failure', { code: 'cli_error', message: `Couldn’t read the changes: ${e.message}` }); res.end(); });
+  }
   if (body.mode === 'change') return changePlan(res, send, body);
   if (body.mode === 'apply') return applyCode(res, send, body);
   if (body.mode === 'council') return council(res, send, body);
+  answer(res, send, body);
+}
+function answer(res, send, body) {
   runAgent(res, send, body)
     .then((a) => {
       if (body.mode === 'propose' && a.session) {
@@ -990,11 +1008,10 @@ const server = http.createServer((req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ cli: !!cli, engine, want, version, path: cli?.path || null })); }
     if (req.method === 'GET' && url.pathname === '/api/activity') {
       const period = PERIODS[url.searchParams.get('period')] ? url.searchParams.get('period') : 'week';
-      return fetchRepos(url.searchParams.get('refresh') === '1').then(() => {
-        const commits = readActivity(PERIODS[period]);
+      return fetchRepos(url.searchParams.get('refresh') === '1').then(() => readActivity(PERIODS[period])).then(({ commits, all, total, skipped }) => {
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ period, days: PERIODS[period], fetchedAt: new Date(fetchedAt).toISOString(), stale, commits, people: people(commits) }));
-      });
+        res.end(JSON.stringify({ period, days: PERIODS[period], fetchedAt: new Date(fetchedAt).toISOString(), stale: [...new Set([...stale, ...skipped])], total, commits, people: people(all) }));
+      }).catch((e) => { if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: e.message })); });
     }
     // requested flows are saved next to the map; build.mjs folds them into graph.json
     if (url.pathname === '/api/flows') {

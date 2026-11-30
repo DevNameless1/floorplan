@@ -29,7 +29,7 @@
   const row = (i) => `<div class="jr"><div class="jr-h">${i.url ? `<a class="jr-k" href="${h(i.url)}" data-jira-url="${h(i.url)}">${h(i.key)}</a>` : `<span class="jr-k">${h(i.key)}</span>`}<span class="jr-st ${h(i.cat)}">${h(i.status || '?')}</span></div>
     <div class="jr-s">${h(i.summary)}</div>
     <div class="jr-m">${[i.type, i.assignee || 'Unassigned', i.updated ? i.updated.slice(0, 10) : ''].filter(Boolean).map(h).join(' · ')}</div>
-    ${byKey ? (byKey.get(i.key) || []).slice(0, 5).map((c) => `<div class="jr-c">${h(c.name)} · ${h(c.title || c.subject)} · ${h(c.at.slice(0, 10))}</div>`).join('') || `<div class="jr-c">No change in the last month names ${h(i.key)}</div>` : ''}
+    ${byKey ? (byKey.get(i.key) || []).slice(0, 5).map((c) => `<div class="jr-c">${h(c.name)} · ${h(c.title || c.subject)} · ${h(c.at.slice(0, 10))}</div>`).join('') || `<div class="jr-c">No changes mention ${h(i.key)} in the last month</div>` : ''}
     ${i.ids.length ? `<button class="btn soft" data-jira="${h(i.key)}">${SC.iconI('jira')}Show ${SC.plural(i.ids.length, 'card')}</button>` : ''}
     ${live ? `<button class="btn soft" data-find="${h(i.key)}" title="The agent reads the last 60 days of changes and picks the ones that belong to this issue">${SC.iconI('jira')}Find commits</button>` : ''}</div>`;
   // commits that name the issue key, read live from git by the map server (only when there is one)
