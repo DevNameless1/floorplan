@@ -14,9 +14,9 @@ const root = path.resolve(args._[0] || '.');
 const dir = mapDir(root);
 const days = Number(args.days) || 90;
 const base = (process.env.JIRA_URL || '').replace(/\/+$/, '');
-const token = process.env.JIRA_TOKEN || process.env.JIRA_API_TOKEN || '';
+const token = process.env.JIRA_TOKEN || process.env.JIRA_API_TOKEN || process.env.JIRA_PERSONAL_TOKEN || ''; // the last is the atlassian MCP server's name for it
 const fail = (msg) => { console.error(`✗ ${msg}`); process.exit(1); };
-if (!/^https?:\/\//.test(base) || !token) fail('Set JIRA_URL (https://jira.example.com) and JIRA_TOKEN or JIRA_API_TOKEN (a Jira personal access token).');
+if (!/^https?:\/\//.test(base) || !token) fail('Set JIRA_URL (https://jira.example.com) and JIRA_TOKEN, JIRA_API_TOKEN or JIRA_PERSONAL_TOKEN (a Jira personal access token).');
 
 let scan;
 try { scan = readJsonFile(path.join(dir, '.cache', 'scan.json')); } catch { fail('No floorplan/.cache/scan.json. Run scan.mjs first.'); }
@@ -58,10 +58,15 @@ const shape = (i) => ({
   url: `${base}/browse/${i.key}`,
 });
 const issues = new Map();
+// Jira caps a page (often at 100 or 1000), so ask page by page until it has given them all
 if (args.jql) {
-  const r = await get(`${base}/rest/api/2/search?maxResults=200&fields=${FIELDS}&jql=${encodeURIComponent(args.jql)}`);
-  if (!r) fail('Jira rejected the JQL query.');
-  for (const i of r.issues || []) issues.set(i.key, shape(i));
+  for (let at = 0; ;) {
+    const r = await get(`${base}/rest/api/2/search?startAt=${at}&maxResults=1000&fields=${FIELDS}&jql=${encodeURIComponent(args.jql)}`);
+    if (!r) fail('Jira rejected the JQL query.');
+    for (const i of r.issues || []) issues.set(i.key, shape(i));
+    at += (r.issues || []).length;
+    if (!r.issues?.length || at >= (r.total ?? 0)) break;
+  }
 }
 // one request per key: a search with `key in (...)` fails whole when any key (a false match like UTF-8) doesn't exist
 const pending = [...files.keys()].filter((k) => !issues.has(k));
@@ -76,6 +81,7 @@ for (let i = 0; i < pending.length; i += 8) {
 const out = {
   updatedAt: new Date().toISOString(),
   base,
+  ...(args.jql ? { jql: args.jql } : {}),
   issues: [...issues.values()].map((i) => ({ ...i, files: [...(files.get(i.key) || [])].sort() })).sort((a, b) => (b.updated || '').localeCompare(a.updated || '')),
 };
 fs.mkdirSync(dir, { recursive: true });

@@ -319,8 +319,8 @@ async function readActivity(days, limit = 2000) {
   return { commits: commits.slice(0, limit), all: commits, total: commits.length, skipped };
 }
 // ---------- keeping the map current: what changed since it was built, and the update itself ----------
-const runProc = (cmd, args, cwd, timeout) => new Promise((done) => {
-  const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes` } });
+const runProc = (cmd, args, cwd, timeout, extraEnv = {}) => new Promise((done) => {
+  const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout, env: { ...process.env, ...extraEnv, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND || 'ssh'} -o BatchMode=yes` } });
   let out = '', err = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { err += d; });
@@ -379,6 +379,22 @@ async function updateMap(res, reply) {
       send('progress', { text: `Getting the new code: ${c.repo}` });
       const p = await runProc('git', ['pull', '--ff-only', '--quiet'], cwd, 120e3);
       if (p.code === 0) pulled.push(c.repo); else skipped.push({ repo: c.repo, why: 'its branch went its own way' });
+    }
+    // the Jira list, asked again with the query it was made with; the address and token come only from this
+    // machine (the environment or the atlassian MCP server), never from jira.json
+    let saved = null;
+    try { saved = readJson(path.join(here, 'jira.json')); } catch {}
+    if (saved?.jql) {
+      const atl = userMcp().atlassian?.env || {};
+      // an address and its own token together: a token from one place never goes to the other's address
+      const fromEnv = process.env.JIRA_TOKEN || process.env.JIRA_API_TOKEN || process.env.JIRA_PERSONAL_TOKEN;
+      const env = process.env.JIRA_URL && fromEnv ? { JIRA_URL: process.env.JIRA_URL, JIRA_TOKEN: fromEnv }
+        : { JIRA_URL: atl.JIRA_URL || '', JIRA_TOKEN: atl.JIRA_PERSONAL_TOKEN || atl.JIRA_API_TOKEN || atl.JIRA_TOKEN || '' };
+      if (env.JIRA_URL && env.JIRA_TOKEN) {
+        send('progress', { text: 'Getting the Jira issues' });
+        const j = await runProc(process.execPath, [path.join(dir, 'scripts', 'jira.mjs'), root, '--jql', saved.jql], root, 300e3, env);
+        if (j.code !== 0) skipped.push({ repo: 'Jira', why: (j.err.trim().split('\n').pop() || 'it did not answer').replace(/^✗ /, '') });
+      }
     }
     send('progress', { text: 'Redrawing the map' });
     const ref = await script('refresh.mjs');
@@ -444,6 +460,24 @@ async function commitsQuestion(issue = {}) {
   while (lines.length && head.length + lines.join('\n').length > 59000) lines = lines.slice(0, Math.floor(lines.length * 0.9));
   return head + (lines.join('\n') || '(no commits in the last 60 days)');
 }
+// The two checks from the Jira panel. Quotes must be copied, not retold: a manager acts on what the spec says.
+const SPEC_COMMON = `Find the Confluence page or pages that specify this Jira issue: read the issue with jira_get_issue (description,
+acceptance criteria, comments, links), then search Confluence by the spec code in the issue's title (like E-02-07),
+by the issue key and by the title's key words, and open the pages that fit with confluence_get_page. Change nothing:
+you can only read. Every claim about what Confluence says carries a quote copied word for word from the page, as a
+Markdown blockquote (> …) followed by the page title linked to the page. Never retell or translate inside a quote; if
+you can't quote it, don't claim it. If no page fits, say which searches you tried. Write for a manager who isn't a
+developer, in the language of the issue. End with a section headed "## Итог" (or the word for "summary" in the
+answer's language): a one-line verdict (matches, partly, doesn't), then the most important gaps, at most five.`;
+const SPEC_TEXT = `${SPEC_COMMON}\n\nCompare the Jira issue with the spec: what the spec requires that the issue leaves out, what the issue asks
+that the spec doesn't say, and where they contradict each other.`;
+const SPECCODE_TEXT = `${SPEC_COMMON}\n\nCompare the spec with the code: for each requirement you quote, say whether the code does it (yes, partly,
+not found), and show where as cards ([[id]] and items). Read the code before you judge; say "not found" only after
+searching for it.`;
+function specQuestion(issue = {}, mode) {
+  const f = (k) => String(issue[k] || '').slice(0, 500);
+  return `${mode === 'speccode' ? 'Check the Confluence spec of this Jira issue against the code' : 'Check this Jira issue against its Confluence spec'}.\n\nJira issue ${f('key')}: ${f('summary')}\nStatus: ${f('status') || '?'} · Assignee: ${f('assignee') || 'nobody'}`;
+}
 const TEAM_TEXT = `The person is a manager who isn't a developer and wants to know what the team did in this period. From the
 commits below, explain in plain words: what got done for users and the business, grouped by part of the product
 (use the map's plain names, not folders), and what each person worked on. Mention work that looks unfinished
@@ -485,6 +519,11 @@ function load() {
     commits: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${COMMITS_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000 },
     // the commits are in the question: no tools to reach for, so the answer is quick and doesn't apologize for them
     team: { instructions: `${context}\n\n${TEAM_TEXT}\n\nReply with title (2-6 words), answer (Markdown) and items: map ids from the list above (n:<id>) of the parts that changed most, each with what changed, at most 8.`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000, noTools: true },
+    // Confluence checks: the atlassian server whatever the Agent panel says, and the code only for speccode
+    ...(engine === 'claude' ? {
+      spec: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${SPEC_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), settings: { tools: ['Query'], mcp: ['atlassian'], skills: [] } },
+      speccode: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${SPECCODE_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), settings: { tools: ['Read', 'Grep', 'Glob', 'Query'], mcp: ['atlassian'], skills: [] } },
+    } : {}),
     flow: { instructions: core.floorplanFlowInstructions(G, 'cli'), schema: core.FLOORPLAN_FLOW_SCHEMA, file: path.join(here, '.cache', 'flow-schema.json') },
     // a code map: a change to the code is proposed first (read-only), then made once the person approves it
     ...(!G.meta?.blueprint && engine === 'claude' ? {
@@ -740,7 +779,7 @@ const mcpText = (m) => m ? `\n\nYou also have these MCP servers: ${m.names.join(
 const PICKS = { model: ['fable', 'opus', 'sonnet', 'haiku'], effort: ['low', 'medium', 'high', 'xhigh', 'max'] };
 const pickFrom = (body) => Object.fromEntries(Object.entries(PICKS).map(([k, ok]) => [k, ok.includes(body[k]) ? body[k] : '']));
 function claudeRun(body, mode, pick = {}) {
-  const st = mode.noTools ? { tools: [], skills: [], mcp: [] } : agentSettings();
+  const st = mode.noTools ? { tools: [], skills: [], mcp: [] } : mode.settings || agentSettings();
   const mcp = mode.noTools ? null : mcpFileFor(st.mcp);
   const tools = [...st.tools.filter((t) => t !== 'Query'), ...(st.tools.includes('Query') ? ['Bash'] : []), ...(st.skills.length ? ['Skill'] : []), ...(mode.write ? ['Edit', 'Write'] : [])];
   const allowed = [...(st.tools.includes('Query') ? ['Bash(node floorplan/query.mjs:*)'] : []), ...st.tools.filter((t) => t !== 'Query'),
@@ -904,6 +943,11 @@ function ask(req, res, body) {
     const built = body.mode === 'commits' ? commitsQuestion(body.issue) : teamQuestion(body.period, body.lang);
     return built.then((question) => answer(res, send, { ...body, question, session: undefined }))
       .catch((e) => { send('failure', { code: 'cli_error', message: `Couldn’t read the changes: ${e.message}` }); res.end(); });
+  }
+  if (body.mode === 'spec' || body.mode === 'speccode') {
+    if (!MODES[body.mode]) { send('failure', { code: 'cli_error', message: 'Checking against Confluence needs the Claude Code CLI.' }); return res.end(); }
+    if (!userMcp().atlassian) { send('failure', { code: 'cli_error', message: 'Checking against Confluence needs the atlassian MCP server (mcp-atlassian) in Claude Code, set up with Jira and Confluence tokens.' }); return res.end(); }
+    return answer(res, send, { ...body, question: specQuestion(body.issue, body.mode), session: undefined });
   }
   if (body.mode === 'change') return changePlan(res, send, body);
   if (body.mode === 'apply') return applyCode(res, send, body);
