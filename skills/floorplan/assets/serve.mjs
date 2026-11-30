@@ -1293,9 +1293,10 @@ const server = http.createServer((req, res) => {
   try { file = path.join(here, decodeURIComponent(url.pathname)); } catch { res.writeHead(400); return res.end('bad address'); }
   // inside this folder only: a neighbour like ../floorplan-old/ also starts with this folder's path
   // never the server's own state (.cache: token, sessions), dotfiles or the accounts, and nothing before sign-in
-  const rel = path.relative(here, file);
-  if (!user || rel.split(path.sep).some((seg) => seg.startsWith('.')) || rel === 'accounts.json') { res.writeHead(404); return res.end('not found'); }
-  if (!file.startsWith(here + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end('not found'); }
+  if (!user || !file.startsWith(here + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end('not found'); }
+  // checked on the real path: the disk may ignore case (ACCOUNTS.JSON) or follow a link
+  const real = path.relative(fs.realpathSync.native(here), fs.realpathSync.native(file));
+  if (real.startsWith('..') || path.isAbsolute(real) || real.split(path.sep).some((seg) => seg.startsWith('.')) || real.toLowerCase() === 'accounts.json') { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
 });

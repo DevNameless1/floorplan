@@ -183,7 +183,7 @@ test('with accounts the map asks to sign in, and a manager can read but not chan
     if (!/FLOORPLAN_SERVER=/.test(page)) throw new Error('cookie ' + cookie + ' page: ' + page.slice(0, 300));
     const S = JSON.parse(/window\.FLOORPLAN_SERVER=(\{.*?\});/.exec(page)[1]);
     assert.equal(S.role, 'manager'); assert.equal(S.login, 'boss');
-    for (const f of ['/.cache/sessions.json', '/.cache/server.json', '/accounts.json']) assert.equal((await fetch(s.base + f, { headers: { cookie } })).status, 404, `${f} even signed in`);
+    for (const f of ['/.cache/sessions.json', '/.cache/server.json', '/accounts.json', '/ACCOUNTS.json', '/.CACHE/sessions.json']) assert.equal((await fetch(s.base + f, { headers: { cookie } })).status, 404, `${f} even signed in`);
     assert.doesNotMatch(fs.readFileSync(path.join(root, 'floorplan', '.cache', 'sessions.json'), 'utf8'), new RegExp(cookie.split('=')[1]), 'only hashes of session ids on disk');
     const h = { cookie, 'x-floorplan-token': S.token, 'content-type': 'application/json' };
     assert.equal((await fetch(s.base + '/api/activity?period=week', { headers: h })).status, 200, 'Team works for a manager');
