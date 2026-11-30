@@ -29,6 +29,7 @@ Asking questions on the map runs Claude Code or Codex, which talk to Anthropic o
 | Program | When | Why |
 |---|---|---|
 | `git` | scan | Read-only: which files are tracked, the current branch and commit, what changed since the last map |
+| `git` through `floorplan/git.mjs` | a code change you asked for on the map | While the change is planned, the agent may only look (status, diff, log, show). Once you approve, it may also start a branch, commit, push, stash, reset and restore files, in the map's repos only. The script refuses options that write files or run programs (`--output`, `-c`, `--ext-diff`, `--no-index`), secret files (`.env`, `.pem`, `.key`) and force pushes. A manager account can't make code changes at all |
 | `where` (Windows) or `which` | starting the map's server | Finding the Claude Code or Codex CLI |
 | `claude` or `codex` | when you ask a question on the map | Answering it, read-only: `claude -p` limited to reading files and Floorplan's lookup script, or `codex exec --sandbox read-only` |
 | `node` | throughout | Running Floorplan's own scripts |

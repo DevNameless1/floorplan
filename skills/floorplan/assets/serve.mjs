@@ -528,8 +528,8 @@ function load() {
     // a code map: a change to the code is proposed first (read-only), then made once the person approves it
     ...(!G.meta?.blueprint && engine === 'claude' ? {
       // room for a request planned from a council, which carries the experts' answers
-      propose: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${PROPOSE_TEXT}`, schema: PROPOSE_SCHEMA, maxInput: 20000, git: gitRules(GIT_LOOK) },
-      apply: { instructions: APPLY_TEXT, schema: core.FLOORPLAN_ANSWER_SCHEMA, write: true, git: gitRules(GIT_BRANCH) },
+      propose: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${PROPOSE_TEXT}`, schema: PROPOSE_SCHEMA, maxInput: 20000, git: GIT_LOOK },
+      apply: { instructions: APPLY_TEXT, schema: core.FLOORPLAN_ANSWER_SCHEMA, write: true, git: GIT_BRANCH },
       council: {
         roles: Object.fromEntries(Object.entries(COUNCIL_ROLES).map(([k, [label, focus]]) => [k, { label, instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${COUNCIL_COMMON}\n\nYou are the ${label.toLowerCase()}. Focus on: ${focus}`, schema: core.FLOORPLAN_ANSWER_SCHEMA }])),
         summary: { instructions: COUNCIL_SUMMARY, schema: core.FLOORPLAN_ANSWER_SCHEMA, noTools: true, maxInput: 40000 },
@@ -542,20 +542,18 @@ function load() {
     for (const m of Object.values(MODES)) fs.writeFileSync(m.file, JSON.stringify(strict(m.schema)));
   }
 }
-// git for a code change: look at the state of a repo, and once approved start a branch; never commit, push or discard
-// Claude Code refuses `cd <repo> && git …`, and a wildcard in `git -C * status` would also pass `-c` options that
-// run commands, so each repo of the map gets exact rules
-const GIT_LOOK = ['status', 'diff', 'log', 'show', 'branch --show-current', 'branch --list', 'rev-parse'];
-const GIT_BRANCH = [...GIT_LOOK, 'switch -c', 'checkout -b'];
-const gitRules = (cmds) => (G.meta?.repos || []).filter((r) => !/\s/.test(r.path))
-  .flatMap((r) => cmds.map((c) => `Bash(git ${r.path === '.' ? '' : `-C ${r.path} `}${c}:*)`));
-const GIT_TEXT = `Git: one plain command per call, from the codebase root, as git -C <repo folder> <command> (git status for a repo at the root); cd and chained commands are refused. You may only look (status, diff, log, show, branch --show-current, rev-parse); creating a branch (git -C <repo> switch -c <name> <base>) is allowed once the person approves. Never commit, push, stash, reset or check out files: the person does that.`;
+// git for a code change goes through floorplan/git.mjs, which checks every argument: a prefix rule on git itself
+// would also pass options that write files or run programs
+const GIT_LOOK = ['Bash(node floorplan/git.mjs look:*)'];
+const GIT_BRANCH = [...GIT_LOOK, 'Bash(node floorplan/git.mjs branch:*)', 'Bash(node floorplan/git.mjs change:*)'];
+const GIT_TEXT = `Git: only through node floorplan/git.mjs, one command per call, from the codebase root; <repo> is one of the map's repo paths. To look: node floorplan/git.mjs look <repo> status|diff|log|show|rev-parse|branch [args] (branch --show-current for the current branch).`;
+const GIT_APPLY_TEXT = `${GIT_TEXT} To start a branch: node floorplan/git.mjs branch <repo> <new branch> [<base>]. To add, commit, push, stash, reset, restore or check out: node floorplan/git.mjs change <repo> <command> [args], e.g. change <repo> add <files>, change <repo> commit -m "<message>", change <repo> push -u origin <branch>. Do these only when the request or the proposal asks for them, and say in the answer what you committed, pushed, stashed or reset. Force pushes are refused.`;
 const PROPOSE_TEXT = `This request asks for a change to the code. Change nothing now: you can only read. Work out exactly what you would do, then reply with a proposal the person approves before anything is edited.
 - title: the change, 2-6 words.
 - answer: Markdown, plain words, at most ~200 words: what you will do and how, and anything risky or uncertain.
 - edits: every file you will create, change or delete (its path from the codebase root), each with what changes in it.
 - items: the other map items the change affects (callers, screens, endpoints, gateways and other services that use what you change), found with query.mjs show and path, each with how it is affected. Empty if nothing else is affected.
-If the request asks for a new branch, name it and its base in the answer: you create it when the person approves.
+If the request asks for a new branch, a commit, a push or other git work, say so in the answer: you do it when the person approves, not now.
 If the request is only a question, answer it and leave edits empty.\n\n${GIT_TEXT}`;
 const PROPOSE_SCHEMA = {
   type: 'object',
@@ -582,7 +580,7 @@ const COUNCIL_SUMMARY = `You get a request and the answers of the experts on a c
 - The main risks and the open questions, most important first.
 - A suggested next step.
 If an expert's answer is missing, say so and what that leaves unknown. title: 2-6 words. items: only ids the experts cited, each with why it matters, at most 8.`;
-const APPLY_TEXT = `The person approved your proposal. Make exactly the edits it lists and nothing else. If doing it needs a file the proposal didn't list, don't edit that file: finish what you can and say what is left in your answer. Don't run builds or tests yourself: for Go code the map server runs go build and go test after you and sends you any failure to fix. Don't touch the floorplan/ folder. If the proposal names a new branch, create it first in each repo you edit. ${GIT_TEXT} Then reply with title (what was done, 2-6 words), answer (Markdown, at most ~150 words: what you changed and anything left to do) and items (map ids of the files you edited, f:<path>, each with what changed).`;
+const APPLY_TEXT = `The person approved your proposal. Make exactly the edits it lists and nothing else. If doing it needs a file the proposal didn't list, don't edit that file: finish what you can and say what is left in your answer. Don't run builds or tests yourself: for Go code the map server runs go build and go test after you and sends you any failure to fix. Don't touch the floorplan/ folder. If the proposal names a new branch, create it first in each repo you edit. ${GIT_APPLY_TEXT} Then reply with title (what was done, 2-6 words), answer (Markdown, at most ~150 words: what you changed and anything left to do) and items (map ids of the files you edited, f:<path>, each with what changed).`;
 
 /** OpenAI structured outputs want every property required and nothing extra; optional lists just come back empty. */
 function strict(s) {

@@ -673,7 +673,7 @@ fs.writeFileSync(path.join(outDir, 'query.mjs'), `${graphQuery}
 ${fs.readFileSync(path.join(SKILL_DIR, 'assets', 'query-cli.mjs'), 'utf8')}`);
 // Written fresh, not copied: a copy keeps the original's permissions, so a skill installed read-only left
 // read-only files here and the next build couldn't replace them. Removing first replaces one left that way.
-for (const name of ['serve.mjs', 'page-safety.mjs']) {
+for (const name of ['serve.mjs', 'page-safety.mjs', 'git.mjs']) {
   const bytes = fs.readFileSync(path.join(SKILL_DIR, 'assets', name));
   fs.rmSync(path.join(outDir, name), { force: true });
   fs.writeFileSync(path.join(outDir, name), bytes);

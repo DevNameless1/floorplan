@@ -229,12 +229,12 @@ test("a change planned from a council carries the experts' answers whole", async
   assert.equal(s.calls()[0].input, request);
 });
 
-test('a proposed change may look at git in each repo, exactly, but not change it', async () => {
+test('a proposed change may look at git only through the checked wrapper, and not start a branch', async () => {
   const s = await serve({ FLOORPLAN_CLAUDE: path.join(FAKE, 'fake-claude.mjs'), FLOORPLAN_CODEX: path.join(root, 'no-such-cli') });
   await ask(s, 'Add refunds', undefined, 'propose');
   const { args } = s.calls()[0];
   assert.ok(args[args.indexOf('--tools') + 1].split(',').includes('Bash'));
   const allowed = args.slice(args.indexOf('--allowedTools') + 1);
-  assert.ok(allowed.some((r) => /^Bash\(git (-C \S+ )?status:\*\)$/.test(r)), allowed.join(' '));
-  assert.ok(!allowed.some((r) => /\*.*(status|switch)|switch -c|commit|push/.test(r.replace(/:\*\)$/, ''))), 'no wildcards, no branch, commit or push');
+  assert.ok(allowed.includes('Bash(node floorplan/git.mjs look:*)'), allowed.join(' '));
+  assert.ok(!allowed.some((r) => /^Bash\(git|git\.mjs (branch|change)/.test(r)), 'no rule on git itself, no branch before approval');
 });
