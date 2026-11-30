@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn, execFile, execFileSync } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 // written next to this file by the build: how data goes into the page, and the page's Content-Security-Policy
 import { scriptJson, withPolicy, editorTemplate } from './page-safety.mjs';
@@ -228,7 +228,14 @@ function fetchRepos(force) {
 // one person under several names or emails across all repos: git's mailmap format, kept next to the map
 const MAILMAP = path.join(here, 'people.mailmap');
 // reads every repo at once without blocking the server; returns { commits (newest first, capped), total, skipped }
-const gitOut = (cwd, args) => new Promise((done) => execFile('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, windowsHide: true }, (err, out) => done(err ? null : out)));
+const gitOut = (cwd, args) => new Promise((done) => {
+  const child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  const chunks = [];
+  let size = 0;
+  child.stdout.on('data', (d) => { size += d.length; if (size > 64 << 20) child.kill(); else chunks.push(d); });
+  child.on('error', () => done(null));
+  child.on('close', (code) => done(code === 0 ? Buffer.concat(chunks).toString('utf8') : null));
+});
 async function readActivity(days, limit = 2000) {
   const mailmap = fs.existsSync(MAILMAP) ? ['-c', `mailmap.file=${MAILMAP}`] : [];
   const seen = new Set(), commits = [], skipped = [];
