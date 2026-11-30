@@ -21,6 +21,7 @@
     .jr-st.done { background: color-mix(in srgb, var(--recent) 16%, transparent); color: var(--recent); }
     .jr-s { margin-top: 5px; font-size: 13px; line-height: 1.45; color: var(--text); }
     .jr-m { margin-top: 4px; font-size: 11.5px; color: var(--text-3); }
+    .jr-c { margin-top: 6px; font-size: 12px; color: var(--text-2); }
     .jr .btn { margin-top: 8px; height: 28px; padding: 0 10px; font-size: 12px; gap: 6px; }
   `;
   document.head.appendChild(style);
@@ -28,8 +29,21 @@
   const row = (i) => `<div class="jr"><div class="jr-h">${i.url ? `<a class="jr-k" href="${h(i.url)}" data-jira-url="${h(i.url)}">${h(i.key)}</a>` : `<span class="jr-k">${h(i.key)}</span>`}<span class="jr-st ${h(i.cat)}">${h(i.status || '?')}</span></div>
     <div class="jr-s">${h(i.summary)}</div>
     <div class="jr-m">${[i.type, i.assignee || 'Unassigned', i.updated ? i.updated.slice(0, 10) : ''].filter(Boolean).map(h).join(' · ')}</div>
-    ${i.ids.length ? `<button class="btn soft" data-jira="${h(i.key)}">${SC.iconI('jira')}Show ${SC.plural(i.ids.length, 'card')}</button>` : ''}</div>`;
+    ${byKey ? (byKey.get(i.key) || []).slice(0, 5).map((c) => `<div class="jr-c">${h(c.name)} · ${h(c.title || c.subject)} · ${h(c.at.slice(0, 10))}</div>`).join('') || `<div class="jr-c">No change in the last month names ${h(i.key)}</div>` : ''}
+    ${i.ids.length ? `<button class="btn soft" data-jira="${h(i.key)}">${SC.iconI('jira')}Show ${SC.plural(i.ids.length, 'card')}</button>` : ''}
+    ${live ? `<button class="btn soft" data-find="${h(i.key)}" title="The agent reads the last 60 days of changes and picks the ones that belong to this issue">${SC.iconI('jira')}Find commits</button>` : ''}</div>`;
+  // commits that name the issue key, read live from git by the map server (only when there is one)
+  const live = !SC.exported && !!window.FLOORPLAN_SERVER?.cli;
+  let byKey = null;
+  const loadKeys = () => live && !byKey ? SC.serverGet('/api/activity?period=month').then((d) => {
+    byKey = new Map();
+    for (const c of d.commits) for (const k of c.keys) byKey.set(k, [...(byKey.get(k) || []), c]);
+  }).catch(() => {}) : Promise.resolve();
   const bind = (el) => {
+    el.querySelectorAll('[data-find]').forEach((x) => x.addEventListener('click', () => {
+      const i = issues.find((y) => y.key === x.dataset.find);
+      SC.askAs(`Find commits for ${i.key}`, 'commits', { issue: { key: i.key, summary: i.summary, assignee: i.assignee, status: i.status } });
+    }));
     el.querySelectorAll('[data-jira]').forEach((x) => x.addEventListener('click', () => show(x.dataset.jira)));
     // the viewer's opener: falls back to showing the address when the page can't open windows
     el.querySelectorAll('[data-jira-url]').forEach((x) => x.addEventListener('click', (e) => { e.preventDefault(); SC.openWindow(x.dataset.jiraUrl); }));
@@ -42,7 +56,7 @@
     SC.showBoard({ kind: 'Jira', icon: 'jira', title: `${i.key} · ${i.summary}`, question: `${i.status}${i.assignee ? ` · ${i.assignee}` : ''}`, items: i.ids.map((id) => ({ id, note: i.key })) });
   }
 
-  const btn = SC.addHeaderButton({ id: 'btn-jira', label: 'Jira', icon: 'jira', title: 'Jira issues and the code they touched', onClick: () => SC.showPanel(list(), bind) });
+  const btn = SC.addHeaderButton({ id: 'btn-jira', label: 'Jira', icon: 'jira', title: 'Jira issues and the code they touched', onClick: () => { SC.showPanel(list(), bind); if (live && !byKey) loadKeys().then(() => SC.showPanel(list(), bind)); } });
   const b = document.createElement('span');
   b.className = 'badge';
   b.textContent = String(issues.filter((i) => i.cat !== 'done').length || issues.length);

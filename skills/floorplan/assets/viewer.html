@@ -2441,11 +2441,11 @@ function showCouncil(c, tab = 'summary') {
   if (items.length) { state.answer = view; go('q:answer', { force: true, after: draw }); } else if (state.container === 'q:answer') go('root', { after: draw }); else draw();
 }
 
-async function askViaCli(question, progress, mode = 'ask', session, onRole) {
+async function askViaCli(question, progress, mode = 'ask', session, onRole, extra = {}) {
   const res = await fetch('/api/ask', {
     method: 'POST', signal: askState.ctl.signal,
     headers: { 'content-type': 'application/json', 'x-floorplan-token': window.FLOORPLAN_SERVER.token },
-    body: JSON.stringify({ question, mode, session: mode === 'ask' ? askState.session : session, model: $('#ask-model').value, effort: $('#ask-effort').value }),
+    body: JSON.stringify({ question, mode, session: mode === 'ask' ? askState.session : session, model: $('#ask-model').value, effort: $('#ask-effort').value, ...extra }),
   });
   if (!res.ok || !res.body) throw { code: 'cli_error', message: `Server returned ${res.status}` };
   const reader = res.body.getReader(), dec = new TextDecoder();
@@ -2554,6 +2554,21 @@ async function submitAsk() {
     else showFailure(shown, e?.code || 'upstream_error', e?.message || String(e), e?.text && e.code !== 'invalid_json' ? e.text : '');
   } finally { setBusy(false); }
 }
+// a request whose real question the server builds (Find commits, the team's period): shows like any answer
+async function askAs(shown, mode, extra) {
+  if (askState.busy || askState.engine !== 'cli') return;
+  closeSheet();
+  setBusy(true);
+  askState.ctl = new AbortController();
+  const lines = ['Thinking…'];
+  const progress = (t) => { lines.push(t); showProgress(shown, lines.slice(-6)); };
+  showProgress(shown, lines);
+  try { showAnswer(await askViaCli(shown, progress, mode, undefined, undefined, extra), shown); }
+  catch (e) { if (e?.name === 'AbortError') showFailure(shown, 'cancelled'); else showFailure(shown, e?.code || 'upstream_error', e?.message || String(e)); }
+  finally { setBusy(false); }
+}
+// only the map's own /api/ routes
+const serverGet = (p) => fetch(`/api/${p.replace(/^\/?api\//, '')}`, { headers: { 'x-floorplan-token': window.FLOORPLAN_SERVER.token } }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Server returned ${r.status}`))));
 $('#ask-form').addEventListener('submit', (ev) => { ev.preventDefault(); submitAsk(); });
 askSend.addEventListener('click', (ev) => { if (askState.busy) { ev.preventDefault(); cancelAsk(); } });
 if (!EXPORTED) detectEngine();
@@ -2732,7 +2747,7 @@ window.Floorplan = Object.freeze({
   freeArea: () => freeArea(),
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // asking
-  addAskContext, ask: (text) => { closeSheet(); askInput.value = text; submitAsk(); }, askEngine: () => askState.engine,
+  addAskContext, ask: (text) => { closeSheet(); askInput.value = text; submitAsk(); }, askEngine: () => askState.engine, askAs, serverGet,
   // a blueprint's Change mode: whether it's available here, and putting a request in the Ask bar to finish and send
   canChange: () => canChange(),
   draftChange(text) {

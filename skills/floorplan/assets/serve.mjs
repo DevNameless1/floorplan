@@ -225,12 +225,14 @@ function fetchRepos(force) {
   }))).then((failed) => { stale = failed.filter(Boolean); fetchedAt = Date.now(); fetching = null; });
   return fetching;
 }
+// one person under several names or emails across all repos: git's mailmap format, kept next to the map
+const MAILMAP = path.join(here, 'people.mailmap');
 function readActivity(days, limit = 2000) {
   const commits = [];
   for (const repo of repoDirs()) {
     let out = '';
     try {
-      out = execFileSync('git', ['log', '--all', '--no-merges', `--since=${days}.days`, '--name-only', '--format=%x1e%H%x1f%aI%x1f%aN%x1f%aE%x1f%s'],
+      out = execFileSync('git', [...(fs.existsSync(MAILMAP) ? ['-c', `mailmap.file=${MAILMAP}`] : []), 'log', '--all', '--no-merges', `--since=${days}.days`, '--name-only', '--format=%x1e%H%x1f%aI%x1f%aN%x1f%aE%x1f%s'],
         { cwd: path.join(root, repo), encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     } catch { continue; }
     for (const rec of out.split('\x1e').slice(1)) {
@@ -253,6 +255,18 @@ function commitsQuestion(issue = {}) {
   let lines = readActivity(60, 400).map((c) => `${c.hash.slice(0, 7)} · ${c.at.slice(0, 10)} · ${c.name} · ${c.repo} · ${c.subject} · ${c.files.slice(0, 8).join(', ')}`);
   while (lines.length && head.length + lines.join('\n').length > 59000) lines = lines.slice(0, Math.floor(lines.length * 0.9));
   return head + (lines.join('\n') || '(no commits in the last 60 days)');
+}
+const TEAM_TEXT = `The person is a manager who isn't a developer and wants to know what the team did in this period. From the
+commits below, explain in plain words: what got done for users and the business, grouped by part of the product
+(use the map's plain names, not folders), and what each person worked on. Mention work that looks unfinished
+(only on a side branch, or "WIP"). Leave out hashes, file names and code terms. Put the main parts that changed on
+the board as cards. Don't rank or judge people.`;
+const LANGS = { ru: 'Russian', uz: 'Uzbek', en: 'English' };
+function teamQuestion(period, lang) {
+  const days = PERIODS[period] || 7;
+  let lines = readActivity(days, 1500).map((c) => `${c.at.slice(0, 10)} · ${c.name} · ${c.repo} · ${c.subject}`);
+  while (lines.length && lines.join('\n').length > 58000) lines = lines.slice(0, Math.floor(lines.length * 0.9));
+  return `What did the team do in the last ${days === 1 ? 'day' : `${days} days`}? Answer in ${LANGS[lang] || 'English'}.\n\nCommits (date · author · repo · subject):\n${lines.join('\n') || '(no commits)'}`;
 }
 function people(commits) {
   const by = new Map();
@@ -279,6 +293,7 @@ function load() {
   MODES = {
     ask: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json') },
     commits: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${COMMITS_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000 },
+    team: { instructions: `${core.floorplanAskInstructions(G, 'cli')}\n\n${context}\n\n${TEAM_TEXT}`, schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json'), maxInput: 60000 },
     flow: { instructions: core.floorplanFlowInstructions(G, 'cli'), schema: core.FLOORPLAN_FLOW_SCHEMA, file: path.join(here, '.cache', 'flow-schema.json') },
     // a code map: a change to the code is proposed first (read-only), then made once the person approves it
     ...(!G.meta?.blueprint && engine === 'claude' ? {
@@ -693,6 +708,7 @@ function ask(req, res, body) {
   if (!cli) { send('failure', { code: 'cli_missing', message: `${ENGINES[want].name} not found.` }); return res.end(); }
   res.pick = pickFrom(body);
   if (body.mode === 'commits') body = { ...body, question: commitsQuestion(body.issue), session: undefined };
+  if (body.mode === 'team') body = { ...body, question: teamQuestion(body.period, body.lang), session: undefined };
   if (body.mode === 'change') return changePlan(res, send, body);
   if (body.mode === 'apply') return applyCode(res, send, body);
   if (body.mode === 'council') return council(res, send, body);

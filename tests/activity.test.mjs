@@ -82,3 +82,19 @@ test('Find commits hands the agent the issue and the candidate commits, trimmed 
   assert.ok(input.length <= 60500 && !input.includes('x'.repeat(501)), `input is ${input.length} characters`);
   assert.match(input, /URB-12/);
 });
+
+test('Explain in plain words: the period’s commits go to the agent in the page’s language', async () => {
+  const s = await serve();
+  await ask(s, { mode: 'team', period: 'week', lang: 'ru' });
+  const input = s.calls().at(-1).input;
+  assert.match(input, /Answer in Russian/); assert.match(input, /add refunds/); assert.doesNotMatch(input, /chore: start/);
+});
+
+test('people.mailmap next to the map joins one person’s different emails across repos', async () => {
+  fs.writeFileSync(path.join(root, 'floorplan', 'people.mailmap'), 'Ann Lee <ann@x.io> Bob <bob@x.io>\n');
+  try {
+    const s = await serve();
+    const month = await get(s, '/api/activity?period=month');
+    assert.deepEqual(month.people, [{ email: 'ann@x.io', name: 'Ann Lee', count: 3 }]);
+  } finally { fs.rmSync(path.join(root, 'floorplan', 'people.mailmap')); }
+});
