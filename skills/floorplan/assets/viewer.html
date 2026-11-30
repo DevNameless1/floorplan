@@ -252,6 +252,9 @@ svg.dim .edge:not(.hl) { opacity: .1; }
 .menu.open { display: block; animation: menuIn .22s var(--ease); }
 @keyframes menuIn { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
 #flowmenu, #legend { top: 44px; right: 0; width: 320px; }
+#more-wrap[hidden] { display: none; }
+#moremenu { top: 44px; right: 0; min-width: 210px; }
+#moremenu .btn { display: flex; width: 100%; justify-content: flex-start; }
 #flowmenu .r { padding: 10px 12px; border-radius: 12px; cursor: pointer; transition: background .15s var(--ease); }
 #flowmenu .r:hover { background: rgba(var(--ink), .07); }
 #flowmenu .r b { font-weight: 500; display: block; }
@@ -640,6 +643,7 @@ html.wk svg.dim .node:not(.hl) foreignObject { opacity: .28; }
   </div>
   <div class="hr">
     <div id="hdr-ext" class="hr-ext"></div>
+    <div class="rel" id="more-wrap" hidden><button class="btn" id="more-btn" aria-label="More" aria-haspopup="true"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span class="bl">More</span></button><div id="moremenu" class="menu glass"></div></div>
     <div class="rel"><button class="btn" id="flows-btn" aria-label="Flows"><svg class="i" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></svg><span class="bl">Flows</span></button><div id="flowmenu" class="menu glass"></div></div>
     <div class="rel"><button class="btn icon" id="filters-btn" title="Connection types" aria-label="Connection types"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button><div id="legend" class="menu glass"></div></div>
     <button class="btn icon" id="btn-panel" title="Toggle details (P)" aria-label="Toggle details" aria-expanded="true"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg></button>
@@ -2006,10 +2010,11 @@ async function requestFlow(prompt) {
   } finally { setBusy(false); }
 }
 const legendEl = $('#legend');
-$('#flows-btn').onclick = (ev) => { ev.stopPropagation(); legendEl.classList.remove('open'); fm.classList.toggle('open'); };
+$('#flows-btn').onclick = (ev) => { ev.stopPropagation(); legendEl.classList.remove('open'); moreMenu.classList.remove('open'); fm.classList.toggle('open'); };
+$('#more-btn').onclick = (ev) => { ev.stopPropagation(); fm.classList.remove('open'); legendEl.classList.remove('open'); moreMenu.classList.toggle('open'); };
 $('#filters-btn').onclick = (ev) => { ev.stopPropagation(); fm.classList.remove('open'); legendEl.classList.toggle('open'); };
 legendEl.addEventListener('click', (ev) => ev.stopPropagation());
-window.addEventListener('click', () => { fm.classList.remove('open'); legendEl.classList.remove('open'); });
+window.addEventListener('click', () => { fm.classList.remove('open'); legendEl.classList.remove('open'); moreMenu.classList.remove('open'); });
 function startFlow(id) { const f = G.flows.find((x) => x.id === id); if (!f) return; state.flow = { f, i: 0 }; flowStep(); }
 function stopFlow() { state.flow = null; document.body.classList.remove('in-flow'); $('#flowbar').hidden = true; vp.querySelectorAll('.flowfx').forEach((x) => x.remove()); select(null); }
 function lcaContainer(a, b) {
@@ -2681,6 +2686,33 @@ document.body.classList.toggle('no-panel', isPhone() || !store.get('panel', true
 $('#btn-panel').setAttribute('aria-expanded', String(!document.body.classList.contains('no-panel')));
 // the top bar can be one or two rows tall: everything under it follows its real height
 const headerEl = document.querySelector('header');
+// On a wide screen the bar is one row: buttons that don't fit move, from the right, into the More menu.
+// Narrow screens wrap the bar instead, so there everything stays in it.
+const moreMenu = $('#moremenu');
+moreMenu.addEventListener('click', () => moreMenu.classList.remove('open'), true); // a picked button closes the menu even if it stops the click
+let fitQueued = false;
+function fitHeader() {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => {
+    fitQueued = false;
+    const ext = $('#hdr-ext'), wrap = $('#more-wrap');
+    for (const b of [...moreMenu.children]) ext.appendChild(b);
+    wrap.hidden = true;
+    if (getComputedStyle(headerEl).display === 'grid') {
+      const hc = headerEl.querySelector('.hc'), hr = headerEl.querySelector('.hr');
+      const tooWide = () => { const r = hr.getBoundingClientRect(); return r.right > innerWidth - 4 || r.left < hc.getBoundingClientRect().right + 8; };
+      if (tooWide()) {
+        wrap.hidden = false;
+        while (tooWide() && ext.lastElementChild) moreMenu.prepend(ext.lastElementChild);
+      }
+    }
+    if (!moreMenu.children.length) moreMenu.classList.remove('open');
+    syncHeader();
+  });
+}
+window.addEventListener('resize', fitHeader);
+document.fonts?.ready.then(fitHeader);
 const syncHeader = () => document.documentElement.style.setProperty('--hh', headerEl.offsetHeight + 'px');
 new ResizeObserver(syncHeader).observe(headerEl); syncHeader(); window.addEventListener('resize', syncHeader);
 // on a phone the zoom buttons move into the top row, beside the search icon, and back to the map on a wider screen
@@ -2777,7 +2809,7 @@ window.Floorplan = Object.freeze({
     b.innerHTML = `${svg ? `<svg class="i" viewBox="0 0 24 24">${svg}</svg>` : ic ? iconI(ic) : ''}${label ? `<span class="bl">${h(label)}</span>` : ''}`;
     b.onclick = (ev) => { ev.stopPropagation(); onClick?.(ev, b); };
     $('#hdr-ext').appendChild(b);
-    syncHeader(); // a new button can make the bar a row taller
+    fitHeader();
     return b;
   },
   addPanelSection(where, fn) { (ext.sections[where] ||= []).push(fn); },

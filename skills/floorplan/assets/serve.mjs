@@ -1162,7 +1162,9 @@ const server = http.createServer((req, res) => {
     return res.end();
   }
   if (!user) {
-    if (url.pathname.startsWith('/api/')) { res.writeHead(401); return res.end(); }
+    // open.mjs checks a running server with the token from .cache/server.json, which only this machine's processes can read
+    const probe = req.method === 'GET' && sameOrigin && (url.pathname === '/api/status' || url.pathname === '/api/health') && req.headers['x-floorplan-token'] === token;
+    if (url.pathname.startsWith('/api/') && !probe) { res.writeHead(401); return res.end(); }
     if (url.pathname === '/' || url.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(SIGNIN(false)); }
   }
   if (url.pathname.startsWith('/api/')) {

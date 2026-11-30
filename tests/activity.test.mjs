@@ -172,6 +172,9 @@ test('with accounts the map asks to sign in, and a manager can read but not chan
     assert.match(home, /Sign in to the map/);
     assert.doesNotMatch(home, /FLOORPLAN_SERVER/, 'no API token before sign-in');
     assert.equal((await fetch(s.base + '/api/activity', { headers: { 'x-floorplan-token': 'x' } })).status, 401);
+    const { token } = JSON.parse(fs.readFileSync(path.join(root, 'floorplan', '.cache', 'server.json'), 'utf8'));
+    assert.equal((await fetch(s.base + '/api/status', { headers: { 'x-floorplan-token': token } })).status, 200, 'open.mjs checks the server with the token from server.json');
+    assert.equal((await fetch(s.base + '/api/activity', { headers: { 'x-floorplan-token': token } })).status, 401, 'the token alone opens nothing else');
     for (const f of ['/.cache/sessions.json', '/.cache/server.json', '/accounts.json', '/graph.json']) assert.equal((await fetch(s.base + f)).status, 404, `${f} before sign-in`);
     const login = (l, p) => fetch(s.base + '/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ login: l, password: p }) });
     assert.equal((await login('boss', 'wrong')).status, 401);
