@@ -1,0 +1,84 @@
+// The team's commits on the map: serve.mjs reads git log across the map's repos for a day, week or month,
+// merges people by email, and for a Jira issue hands the agent the candidate commits to pick from.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { REPO, shopApp, run, cleanup } from './helpers.mjs';
+
+const FAKE = path.join(REPO, 'tests', 'fixtures', 'fake-cli');
+let root;
+const servers = [];
+
+async function serve(env = {}) {
+  const log = path.join(root, `fake-${servers.length}.log`);
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const server = spawn(process.execPath, [path.join(root, 'floorplan', 'serve.mjs'), '--port', String(port), '--no-open'], {
+    cwd: root, env: { ...process.env, FLOORPLAN_NO_PROMPTS: '1', FLOORPLAN_ENGINE: '', FAKE_LOG: log, FLOORPLAN_CLAUDE: path.join(FAKE, 'fake-claude.mjs'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  servers.push(server);
+  const base = await new Promise((resolve, reject) => {
+    let out = '';
+    const timer = setTimeout(() => reject(new Error(`server didn't start: ${out}`)), 20000);
+    server.stdout.on('data', (d) => { out += d; const m = /Floorplan: (http:\/\/\S+)/.exec(out); if (m) { clearTimeout(timer); resolve(m[1]); } });
+    server.on('exit', (code) => reject(new Error(`server exited (${code}): ${out}`)));
+  });
+  const html = await (await fetch(base + '/')).text();
+  const page = JSON.parse(/window\.FLOORPLAN_SERVER=(\{.*?\});/.exec(html)[1]);
+  return { base, token: page.token, calls: () => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+}
+const get = async (s, p) => (await fetch(s.base + p, { headers: { 'x-floorplan-token': s.token } })).json();
+async function ask(s, body) {
+  const r = await fetch(s.base + '/api/ask', { method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': s.token }, body: JSON.stringify(body) });
+  return r.text();
+}
+
+function commit(repo, file, msg, name, email, when) {
+  const cwd = path.join(root, repo);
+  fs.appendFileSync(path.join(cwd, file), `\n// ${msg}\n`);
+  execFileSync('git', ['add', '-A'], { cwd });
+  const env = { ...process.env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email, ...(when ? { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } : {}) };
+  execFileSync('git', ['commit', '-q', '-m', msg], { cwd, env });
+}
+
+before(() => {
+  root = shopApp();
+  const old = new Date(Date.now() - 20 * 864e5).toISOString();
+  commit('shop-api', 'server.js', 'chore: start', 'Bob', 'bob@x.io', old);
+  commit('shop-api', 'routes/orders.js', 'feat(refunds): URB-12 add refunds', 'Ann', 'ann@x.io');
+  commit('shop-web', 'package.json', 'Возврат | fix', 'Ann Lee', 'ANN@x.io');
+  run('scan.mjs', root); run('build.mjs', root, '--no-claude-md', '--agent', 'claude');
+  // a repo that was mapped once and is gone now
+  const g = path.join(root, 'floorplan', 'graph.json');
+  const graph = JSON.parse(fs.readFileSync(g, 'utf8'));
+  graph.meta.repos.push({ path: 'gone-repo', name: 'gone-repo' });
+  fs.writeFileSync(g, JSON.stringify(graph));
+});
+after(async () => { for (const s of servers) s.kill(); cleanup(root); });
+
+test('the team for a period: commits, files from the map root, people merged by email, gone repos skipped', async () => {
+  const s = await serve();
+  const week = await get(s, '/api/activity?period=week');
+  assert.equal(week.commits.length, 2);
+  assert.deepEqual(week.people, [{ email: 'ann@x.io', name: 'Ann Lee', count: 2 }]);
+  const refunds = week.commits.find((c) => c.keys[0] === 'URB-12');
+  assert.ok(refunds.files.includes('shop-api/routes/orders.js'));
+  assert.equal(refunds.title, 'URB-12 add refunds', 'the conventional-commit prefix is stripped for people who are not developers');
+  assert.ok(week.commits.some((c) => c.subject === 'Возврат | fix'));
+  assert.equal((await get(s, '/api/activity?period=month')).commits.length, 3);
+  assert.equal((await get(s, '/api/activity?period=nonsense')).days, 7);
+  assert.equal((await fetch(s.base + '/api/activity?period=week')).status, 403);
+});
+
+test('Find commits hands the agent the issue and the candidate commits, trimmed to fit', async () => {
+  const s = await serve();
+  await ask(s, { mode: 'commits', issue: { key: 'URB-12', summary: 'Refunds', assignee: 'Ann', status: 'In Progress' } });
+  let input = s.calls().at(-1).input;
+  assert.match(input, /URB-12/); assert.match(input, /Refunds/);
+  assert.match(input, /add refunds/); assert.match(input, /Возврат \| fix/);
+  await ask(s, { mode: 'commits', issue: { key: 'URB-12', summary: 'x'.repeat(100000) } });
+  input = s.calls().at(-1).input;
+  assert.ok(input.length <= 60500, `input is ${input.length} characters`);
+  assert.match(input, /URB-12/);
+});

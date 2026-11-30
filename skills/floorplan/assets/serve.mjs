@@ -210,6 +210,48 @@ function productContext(g, q) {
     .map(([k, w]) => { const [a, b, kind] = k.split('|'); return `n:${a} (${label.get(a) || a}) -> n:${b} (${label.get(b) || b}): ${kind} x${w}`; });
   return `What the product is, from the map (you don't need to query the overview again):\n${JSON.stringify(q.overview())}\n\nWhich parts use which (module -> module: kind x weight):\n${links.join('\n')}`;
 }
+// ---------- the team's commits: live from git, for the Team panel and Find commits ----------
+const PERIODS = { day: 1, week: 7, month: 30 };
+const repoDirs = () => (G.meta?.repos || []).map((r) => r.path).filter((p) => p && fs.existsSync(path.join(root, p, '.git')));
+// fetch, never pull: a pull rewrites working copies and stops on local edits; a fetch only adds commits
+let fetchedAt = 0, fetching = null, stale = [];
+function fetchRepos(force) {
+  if (fetching) return fetching;
+  if (!force && Date.now() - fetchedAt < 5 * 60e3) return Promise.resolve();
+  fetching = Promise.all(repoDirs().map((p) => new Promise((done) => {
+    const child = spawn('git', ['fetch', '--all', '--prune', '--quiet'], { cwd: path.join(root, p), stdio: 'ignore', timeout: 30e3, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    child.on('error', () => done(p));
+    child.on('close', (code) => done(code === 0 ? null : p));
+  }))).then((failed) => { stale = failed.filter(Boolean); fetchedAt = Date.now(); fetching = null; });
+  return fetching;
+}
+function readActivity(days, limit = 2000) {
+  const commits = [];
+  for (const repo of repoDirs()) {
+    let out = '';
+    try {
+      out = execFileSync('git', ['log', '--all', '--no-merges', `--since=${days}.days`, '--name-only', '--format=%x1e%H%x1f%aI%x1f%aN%x1f%aE%x1f%s'],
+        { cwd: path.join(root, repo), encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    } catch { continue; }
+    for (const rec of out.split('\x1e').slice(1)) {
+      const [head, ...rest] = rec.split('\n');
+      const [hash, at, name, email, subject = ''] = head.split('\x1f');
+      commits.push({ repo, hash, at, name, email: email.toLowerCase(), subject, title: subject.replace(/^\w+(\([^)]*\))?!?:\s*/, ''),
+        keys: [...new Set(subject.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || [])], files: rest.filter(Boolean).map((f) => `${repo}/${f}`) });
+    }
+  }
+  return commits.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
+}
+function people(commits) {
+  const by = new Map();
+  for (const c of commits) {
+    const p = by.get(c.email) || { email: c.email, name: c.name, count: 0 };
+    if (c.name.length > p.name.length) p.name = c.name;
+    p.count++;
+    by.set(c.email, p);
+  }
+  return [...by.values()].sort((a, b) => b.count - a.count);
+}
 function load() {
   const html = fs.readFileSync(path.join(here, 'index.html'), 'utf8');
   const g = readJson(path.join(here, 'graph.json'));
@@ -916,6 +958,14 @@ const server = http.createServer((req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/status') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ tabs: tabs.size, pid: process.pid, hash: selfHash, root, editor })); }
     if (req.method === 'GET' && url.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ cli: !!cli, engine, want, version, path: cli?.path || null })); }
+    if (req.method === 'GET' && url.pathname === '/api/activity') {
+      const period = PERIODS[url.searchParams.get('period')] ? url.searchParams.get('period') : 'week';
+      return fetchRepos(url.searchParams.get('refresh') === '1').then(() => {
+        const commits = readActivity(PERIODS[period]);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ period, days: PERIODS[period], fetchedAt: new Date(fetchedAt).toISOString(), stale, commits, people: people(commits) }));
+      });
+    }
     // requested flows are saved next to the map; build.mjs folds them into graph.json
     if (url.pathname === '/api/flows') {
       if (req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ flows: readFlows() })); }
