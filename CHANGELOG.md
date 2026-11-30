@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.3 (2026-11-30)
+
+- **Jira panel: filter by assignee.**
+- **A code change can use git:** while it's planned the agent may look (status, diff, log); once approved it may start a branch, add, commit, push, stash, reset and restore, through `floorplan/git.mjs`, which runs git only in the map's repos and refuses options that write files or run programs, secret files and force pushes.
+- **Apply from history:** a proposal opened from history shows Apply again, also after the map server restarts.
+- **gRPC:** servers and clients match the .proto they import when several repos share a service name; a vendored copy of a contract adds no routes.
+
 ## 0.11.2 (2026-11-30)
 
 - **Every Jira issue a JQL names is on the map**, paged through Jira, with a search and a status filter in the Jira panel; Update floorplan asks Jira again with the same query.
