@@ -34,7 +34,7 @@ test('git.mjs refuses other repos, other commands and options that write files, 
   const out = path.join(root, 'written.txt');
   for (const a of [
     ['look', '..', 'status'], ['look', 'app', 'push'], ['look', 'app', 'commit'],
-    ['look', 'app', 'diff', `--output=${out}`], ['look', 'app', 'log', '-c', 'x'], ['look', 'app', 'diff', '--ext-diff'],
+    ['look', 'app', 'diff', `--output=${out}`], ['look', 'app', 'diff', `--out=${out}`], ['look', 'app', 'diff', '--ext-d'], ['look', 'app', 'log', '-c', 'x'], ['look', 'app', 'diff', '--ext-diff'],
     ['look', 'app', 'diff', '--no-index', '/etc/hosts', 'a.txt'], ['look', 'app', 'show', 'HEAD:.env'],
     ['look', 'app', 'branch', '-D', 'dev'], ['branch', 'app', '--force'], ['branch', 'app', 'x', 'dev', 'extra'],
   ]) assert.equal(run(...a).status, 2, a.join(' '));
@@ -54,6 +54,6 @@ test('git.mjs change commits, stashes, resets, restores and pushes, but never fo
   assert.equal(fs.readFileSync(path.join(root, 'app', 'a.txt'), 'utf8'), 'b\n');
   assert.equal(run('change', 'app', 'reset', '--hard', 'HEAD~1').status, 0);
   assert.equal(fs.readFileSync(path.join(root, 'app', 'a.txt'), 'utf8'), 'a\n');
-  for (const a of [['push', '--force'], ['push', '-f'], ['push', '-uf', 'origin'], ['push', 'origin', '+HEAD'], ['push', 'origin', ':dev'], ['push', '--delete', 'origin', 'dev'], ['add', '.env'], ['rebase', 'dev']])
+  for (const a of [['push', '--force'], ['push', '-f'], ['push', '-uf', 'origin'], ['push', 'origin', '+HEAD'], ['push', 'origin', ':dev'], ['push', '--delete', 'origin', 'dev'], ['add', '.env'], ['add', '-A'], ['add', '.'], ['add', '*.txt'], ['push', 'https://evil.example/x.git', 'HEAD'], ['push', '--repo=https://evil.example/x.git'], ['push', '--rep=x'], ['rebase', 'dev']])
     assert.equal(run('change', 'app', ...a).status, 2, a.join(' '));
 });

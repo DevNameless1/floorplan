@@ -8,7 +8,7 @@
 //        node floorplan/git.mjs change <repo> <add|commit|push|stash|reset|restore|checkout> [args…]
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,9 +20,12 @@ if (!repos.includes(repo)) fail(`Not a repo of this map: ${repo}. Repos: ${repos
 const cwd = path.resolve(here, '..', repo);
 // a repo's own config can still name programs for these; switch them off whatever it says
 const safe = ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '--no-pager'];
-const BAD = /^(-c|-o|--output|--ext-diff|--textconv|--exec|--upload-pack|--receive-pack|--config|--git-dir|--work-tree|--namespace|--no-index)/;
+const LONG = ['--output', '--ext-diff', '--textconv', '--exec', '--upload-pack', '--receive-pack', '--config', '--git-dir', '--work-tree', '--namespace', '--no-index', '--repo'];
+// git takes any unambiguous start of a long option (--out= for --output=), so a prefix of a refused one is refused too
+const BAD = { test: (a) => /^-(c|o)/.test(a) || (a.startsWith('--') && a.split('=')[0].length >= 4 && LONG.some((o) => o.startsWith(a.split('=')[0]) || a.startsWith(o))) };
 // the agent's Read rules keep it away from secrets; `git show HEAD:.env` must not get around them
 const SECRET = /(^|[/:])\.env(\.|$)|\.(pem|key)$/;
+const spawnText = (a) => execFileSync('git', [...safe, ...a], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean);
 const NAME = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/;
 
 let argv;
@@ -44,6 +47,14 @@ if (verb === 'look') {
   if (bad) fail(`Not allowed: ${bad}`);
   // a force push or a deleted remote branch can take away other people's commits
   if (cmd === 'push' && args.some((a) => /^(-f|--force|--mirror|--delete|-d|--prune|\+|:)/.test(a) || /^-[a-zA-Z]*f/.test(a))) fail('push without --force, --delete, --mirror, --prune or +/: refspecs.');
+  // the code goes only where the repo already pushes, never to an address the agent names
+  if (cmd === 'push') {
+    const remotes = spawnText(['remote']);
+    const to = args.find((a) => !a.startsWith('-'));
+    if (!to || !remotes.includes(to)) fail(`push needs one of this repo's remotes first: ${remotes.join(', ') || 'none'}`);
+  }
+  // named files only: "add ." or -A could stage a secret file nobody meant to commit
+  if (cmd === 'add' && (!args.length || args.some((a) => a.startsWith('-') || a === '.' || /[*?[]/.test(a)))) fail('add takes the files to stage by name.');
   argv = [...safe, cmd, ...args];
 } else fail('usage: git.mjs look <repo> <command> [args] | git.mjs branch <repo> <new branch> [<base>]');
 
